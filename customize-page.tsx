@@ -26,6 +26,7 @@ import {
   loadCustomCarImage,
   loadCustomWallpaper,
   loadWallpaperSource,
+  pickCarImageFromLibrary,
   pickWallpaperSource,
   removeCustomCarImage,
   removeCustomWallpaper,
@@ -129,6 +130,30 @@ export function CustomizePage() {
     saveSettings({ ...loadSettings(), customCarImageEnabled: false })
     setCarMessage("已恢复官方车辆图")
     Widget.reloadAll()
+  }
+  // 从系统相册选车辆图（和图库壁纸一样只读用户选中那张）
+  const chooseCarFromLibrary = async () => {
+    if (carBusy) return
+    setCarBusy(true)
+    setCarMessage("")
+    try {
+      const image = await pickCarImageFromLibrary()
+      if (!image) return
+      setCarPreview(image)
+      setCarUrl("")
+      saveSettings({
+        ...loadSettings(),
+        customCarImageUrl: "",
+        customCarImageEnabled: true,
+        customCarImageUpdatedAt: new Date().toISOString(),
+      })
+      setCarMessage("已从相册保存到本机，组件与车况页将使用这张图")
+      Widget.reloadAll()
+    } catch {
+      setCarMessage("无法读取相册，请检查是否允许访问照片")
+    } finally {
+      setCarBusy(false)
+    }
   }
 
   // ---------- 背景 ----------
@@ -240,7 +265,7 @@ export function CustomizePage() {
         header={<Text font="headline">车辆图片</Text>}
         footer={
           <Text font="caption">
-            填写一张可直接打开的图片链接（PNG / JPG，建议透明底侧视图）。下载成功后会保存到本机，之后组件和车况页直接读本地文件，不再联网。
+            可以从相册选一张（建议透明底或纯色底侧视图），也可以粘贴网络图片链接下载。两者都会保存到本机，之后组件和车况页直接读本地文件，离线可用。
           </Text>
         }
       >
@@ -257,6 +282,13 @@ export function CustomizePage() {
             </VStack>
           </HStack>
         ) : null}
+        <Button
+          title="从相册选择"
+          systemImage="photo.on.rectangle"
+          action={() => { void chooseCarFromLibrary() }}
+          disabled={carBusy}
+          foregroundStyle={ACCENT}
+        />
         <TextField title="图片链接" prompt="https://…（PNG / JPG）" value={carUrl} onChanged={setCarUrl} />
         <Button
           title={carBusy ? "正在下载…" : "下载并应用"}

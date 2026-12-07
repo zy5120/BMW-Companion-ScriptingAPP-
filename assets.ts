@@ -91,6 +91,18 @@ export async function downloadCustomCarImage(url: string): Promise<UIImage> {
   return scaled
 }
 
+// 从视频里选图不适合车辆展示，这里只处理相册图片：归一化后覆盖本地车辆图
+const CAR_LIBRARY_MAX_EDGE = 1200
+
+export async function pickCarImageFromLibrary(): Promise<UIImage | null> {
+  const picked = await Photos.pickPhotos(1)
+  const source = picked && picked.length > 0 ? picked[0] : null
+  if (!source) return null
+  const scaled = normalized(source, CAR_LIBRARY_MAX_EDGE)
+  writeImage(scaled, customCarImagePath(), false)
+  return scaled
+}
+
 export function removeCustomCarImage(): void {
   try {
     if (FileManager.existsSync(customCarImagePath())) FileManager.removeSync(customCarImagePath())
