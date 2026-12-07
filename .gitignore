@@ -1,0 +1,12 @@
+# dependencies / caches
+node_modules/
+*.log
+
+# macOS
+.DS_Store
+
+# Scripting scratch (never committed)
+_*.tsx
+
+# 远控私有目录（含远控代码，仅本地使用，绝不提交公开仓库）
+private-remote/
