@@ -1,5 +1,5 @@
 // 版本号与更新日志（用于「更新展示」sheet 与设置页版本号）
-export const CURRENT_VERSION = "0.5.3"
+export const CURRENT_VERSION = "0.5.4"
 
 export interface VersionNote {
   version: string
@@ -10,6 +10,13 @@ export interface VersionNote {
 // 按新→旧排列，最多保留近 5 条（slice 兜底，超出自动截断；发版时也建议删除最旧条目）。
 // 新增版本时在顶部加一条，并把 CURRENT_VERSION 同步更新。
 export const CHANGELOG: VersionNote[] = [
+  {
+    version: "0.5.4",
+    title: "大号组件背景图对齐中号",
+    notes: [
+      "大号组件的图片背景改为只铺上半部分（与中号组件显示同一块画面），下半部分仍为地图",
+    ],
+  },
   {
     version: "0.5.3",
     title: "裁切壁纸交互修复",

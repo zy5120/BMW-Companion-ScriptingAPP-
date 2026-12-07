@@ -463,13 +463,16 @@ function LockBadge({ snapshot }: { snapshot: VehicleSnapshot }) {
   )
 }
 
-function LargeWidget({ snapshot, car, mapImage, privacy, infoHeight }: {
+function LargeWidget({ snapshot, car, mapImage, privacy, infoHeight, wallpaper, wallpaperDim }: {
   snapshot: VehicleSnapshot
   car: UIImage | null
   mapImage: UIImage | null
   privacy: boolean
   // 与中号组件一致的车辆信息可用高度
   infoHeight: number
+  // 图片壁纸：只铺在上半部分（与中号一模一样的可视区域）
+  wallpaper?: UIImage | null
+  wallpaperDim?: number
 }) {
   // 信息区固定成中号同样的高度，剩下的空间全部给地图（地图高度由布局自动算）
   const infoBlockHeight = infoHeight + 20
@@ -481,10 +484,31 @@ function LargeWidget({ snapshot, car, mapImage, privacy, infoHeight }: {
       widgetBackground={widgetContainerBackground()}
       foregroundStyle={darkColor("label")}
     >
-      {/* 模块一：车辆信息（与中号组件完全一致的高度与排版） */}
-      <VStack spacing={8} padding={10} frame={{ maxWidth: Infinity, height: infoBlockHeight }}>
-        <StatusBoard snapshot={snapshot} car={car} privacy={privacy} height={infoHeight} />
-      </VStack>
+      {/* 模块一：车辆信息（与中号组件完全一致的高度、排版和背景图） */}
+      <ZStack frame={{ maxWidth: Infinity, height: infoBlockHeight }} clipped>
+        {wallpaper ? (
+          <GeometryReader>
+            {(proxy) => (
+              <ZStack frame={{ width: proxy.size.width, height: proxy.size.height }} clipped>
+                <Image
+                  image={wallpaper}
+                  resizable
+                  scaleToFill
+                  frame={{ width: proxy.size.width, height: proxy.size.height }}
+                  allowsHitTesting={false}
+                />
+                <Rectangle
+                  fill={`rgba(0,0,0,${wallpaperDim ?? 0.35})` as any}
+                  frame={{ width: proxy.size.width, height: proxy.size.height }}
+                />
+              </ZStack>
+            )}
+          </GeometryReader>
+        ) : null}
+        <VStack spacing={8} padding={10} frame={{ maxWidth: Infinity, height: infoBlockHeight }}>
+          <StatusBoard snapshot={snapshot} car={car} privacy={privacy} height={infoHeight} />
+        </VStack>
+      </ZStack>
 
       {/* 模块二：地图（占满剩余高度） */}
       {!privacy && mapImage ? (
@@ -602,15 +626,24 @@ async function main() {
         break
       case "systemLarge":
       case "systemExtraLarge":
-        content = <LargeWidget snapshot={snapshot} car={car} mapImage={mapImage} privacy={privacy} infoHeight={infoHeight} />
+        content = (
+          <LargeWidget
+            snapshot={snapshot}
+            car={car}
+            mapImage={mapImage}
+            privacy={privacy}
+            infoHeight={infoHeight}
+            wallpaper={wallpaper}
+            wallpaperDim={settings.wallpaperDim ?? 0.35}
+          />
+        )
         break
       default:
         content = <SmallWidget snapshot={snapshot} car={car} />
     }
 
-    // 自定义壁纸：用 GeometryReader 拿到组件真实尺寸，背景图与压暗层都按这个尺寸精准铺满。
-    // 不能用 maxWidth/maxHeight: Infinity 的 Image（scaleToFill 会按图片比例把 ZStack 擑大，导致内容错位、盖住文字）。
-    if (wallpaper) {
+    // 自定义壁纸：小/中号铺满整个组件；大号只铺上半部分（在 LargeWidget 内部处理，与中号可视区域一致）
+    if (wallpaper && family !== "systemLarge" && family !== "systemExtraLarge") {
       const dim = Math.min(0.85, Math.max(0, settings.wallpaperDim ?? 0.35))
       const baseContent = content
       content = (
