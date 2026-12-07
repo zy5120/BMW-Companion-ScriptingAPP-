@@ -133,6 +133,7 @@ export function WallpaperCropSheet({ source, onCancel, onSaved }: {
           clipShape={{ type: "rect", cornerRadius: 16, style: "continuous" }}
           clipped
           background="#000000"
+          contentShape="rect"
           onDragGesture={{
             onChanged: details => onDrag(details.translation),
             onEnded: () => {
@@ -147,6 +148,7 @@ export function WallpaperCropSheet({ source, onCancel, onSaved }: {
             scaleToFill
             frame={{ width: shown.width, height: shown.height }}
             offset={{ x: offset.x, y: offset.y }}
+            allowsHitTesting={false}
           />
         </VStack>
       </HStack>
