@@ -88,6 +88,8 @@ export function CustomizePage() {
 
   // ---------- 车辆图片 ----------
   const [carUrl, setCarUrl] = useState(settings0.customCarImageUrl ?? "")
+  // 图片来源：和背景一样用下拉选「相册 / 网络链接」
+  const [carSource, setCarSource] = useState(settings0.customCarImageUrl ? "url" : "library")
   const [carPreview, setCarPreview] = useState<UIImage | null>(() => loadCustomCarImage())
   const [carBusy, setCarBusy] = useState(false)
   const [carMessage, setCarMessage] = useState("")
@@ -265,10 +267,20 @@ export function CustomizePage() {
         header={<Text font="headline">车辆图片</Text>}
         footer={
           <Text font="caption">
-            可以从相册选一张（建议透明底或纯色底侧视图），也可以粘贴网络图片链接下载。两者都会保存到本机，之后组件和车况页直接读本地文件，离线可用。
+            选择图片来源：相册或网络链接（建议透明底或纯色底侧视图）。保存后组件和车况页直接读本地文件，离线可用。
           </Text>
         }
       >
+        <Picker
+          value={carSource}
+          onChanged={(value: string) => setCarSource(value === "url" ? "url" : "library")}
+          pickerStyle="menu"
+          title="图片来源"
+          systemImage="photo.fill"
+        >
+          <Text tag="library">相册</Text>
+          <Text tag="url">网络链接</Text>
+        </Picker>
         {carPreview ? (
           <HStack spacing={10}>
             <Image image={carPreview} resizable scaleToFit frame={{ width: 86, height: 54 }} />
@@ -282,21 +294,27 @@ export function CustomizePage() {
             </VStack>
           </HStack>
         ) : null}
-        <Button
-          title="从相册选择"
-          systemImage="photo.on.rectangle"
-          action={() => { void chooseCarFromLibrary() }}
-          disabled={carBusy}
-          foregroundStyle={ACCENT}
-        />
-        <TextField title="图片链接" prompt="https://…（PNG / JPG）" value={carUrl} onChanged={setCarUrl} />
-        <Button
-          title={carBusy ? "正在下载…" : "下载并应用"}
-          systemImage="arrow.down.circle"
-          action={() => { void applyCarUrl() }}
-          disabled={carBusy}
-          foregroundStyle={ACCENT}
-        />
+        {carSource === "library" ? (
+          <Button
+            title="从相册选择"
+            systemImage="photo.on.rectangle"
+            action={() => { void chooseCarFromLibrary() }}
+            disabled={carBusy}
+            foregroundStyle={ACCENT}
+          />
+        ) : null}
+        {carSource === "url" ? (
+          <TextField title="图片链接" prompt="https://…（PNG / JPG）" value={carUrl} onChanged={setCarUrl} />
+        ) : null}
+        {carSource === "url" ? (
+          <Button
+            title={carBusy ? "正在下载…" : "下载并应用"}
+            systemImage="arrow.down.circle"
+            action={() => { void applyCarUrl() }}
+            disabled={carBusy}
+            foregroundStyle={ACCENT}
+          />
+        ) : null}
         {carMessage ? <Text font="caption" foregroundStyle="secondaryLabel">{carMessage}</Text> : null}
         {hasCustomCarImage() ? (
           <Button
