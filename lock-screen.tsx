@@ -1,4 +1,5 @@
-import { Circle, DateLabel, GeometryReader, HStack, Image, Label, Spacer, Text, VStack, ZStack } from "scripting"
+import { Circle, GeometryReader, HStack, Image, Label, Spacer, Text, VStack, ZStack } from "scripting"
+import { widgetUpdateTime, WidgetTimeLabel } from "./widget-time"
 import type { VehicleSnapshot } from "./domain"
 import type { HolidayId } from "./holiday-calendar"
 import { batteryPercentOf, displayFreshness, doorWindowDetails, fuelPercentOf, lockInfo } from "./formatters"
@@ -14,7 +15,7 @@ const symbols: Record<HolidayId, string> = {
   christmas: "snowflake", eve: "bell.fill", xmas: "gift.fill",
   spring: "sparkles", reunion: "house.fill", firstday: "sun.max.fill",
   lantern: "flame.fill", dragon: "water.waves", moon: "moon.fill",
-  national: "star.fill", halloween: "bat.fill", newyear: "fireworks",
+  national: "party.popper.fill", halloween: "bat.fill", newyear: "fireworks",
   qixi: "heart.circle.fill", valentine: "heart.fill",
 }
 function ornament(id?: HolidayId | null): string | undefined {
@@ -89,17 +90,6 @@ interface Props {
   holiday?: HolidayId | null
 }
 
-// 上次成功拉取决定更新时间。车辆上报时间只标识车况属于哪一次报告。
-function relativeUpdate(time: number, now: number): string {
-  if (!Number.isFinite(time) || time > now) return "更新时间未知"
-  const minutes = Math.floor((now - time) / 60_000)
-  if (minutes === 0) return "刚刚更新"
-  if (minutes === 30) return "半小时前更新"
-  if (minutes < 60) return minutes + "分钟前更新"
-  if (minutes < 1440) return Math.floor(minutes / 60) + "小时前更新"
-  return Math.floor(minutes / 1440) + "天前更新"
-}
-
 function lastReport(current: Notice): Notice {
   // 历史记录不能延续「正在行驶/充电」，也不能让动态状态盖住具体告警。
   if (current.normal) return { ...current, short: "上次已锁", detail: "上次已锁 · 门窗已关" }
@@ -130,18 +120,17 @@ function projection({ snapshot: s, interval, failed, privacy, holiday, loginRequ
   const notice: Notice = problem
     ? { short: problem, detail: problem + " · 上次数据", symbol: loginRequired ? "person.crop.circle.badge.exclamationmark" : "clock.fill" }
     : past ? lastReport(current) : current
-  const stamp = relativeUpdate(fetched, now)
+  const update = widgetUpdateTime(s, now)
   // 插混缺少电量时不把油量当作充电进度。
   const missingCharge = s.charging?.state === "charging" && s.energy.type !== "fuel" && !values.batteryText
   const distance = values.km != null ? values.km + " km" : undefined
   const tag = ornament(holiday)
   const metric = distance ?? (values.main !== "—" ? values.main : "")
-  const inline = [notice.short, problem ? stamp : metric].filter(Boolean).join(" · ")
+  const inline = [notice.short, problem ? update.text : metric].filter(Boolean).join(" · ")
   const sub = !notice.normal ? notice.short
     : values.dual && values.main !== "—" ? values.label : distance ?? (values.main === "—" ? "暂无数据" : values.label)
   return {
-    ...values, notice, inline, sub, stamp,
-    since: validTime(fetched) && now - fetched >= 60_000 ? fetched : undefined,
+    ...values, notice, inline, sub, update,
     ringValue: missingCharge ? undefined : values.percent, ringText: missingCharge ? "—" : values.main,
     title: privacy ? "车辆状态" : s.identity.displayName.trim() || "车辆状态",
     symbol: notice.normal ? tag : notice.symbol,
@@ -200,16 +189,7 @@ function RectangleFace({ data, scale }: { data: Model; scale: number }) {
           {data?.title ?? "车辆状态"}
         </Text>
         <Spacer minLength={0} />
-        {data && data.since != null && typeof DateLabel !== "undefined" ? (
-          <HStack spacing={0} font={10.5 * scale} opacity={0.85} layoutPriority={1}
-            frame={{ maxWidth: 82 * scale, alignment: "trailing" }}>
-            <DateLabel date={new Date(data.since)} style="relative" lineLimit={1} minScaleFactor={0.65} monospacedDigit />
-            <Text lineLimit={1} minScaleFactor={0.78} fixedSize={{ horizontal: true, vertical: false }}>前更新</Text>
-          </HStack>
-        ) : data ? (
-          <Text font={10.5 * scale} lineLimit={1} minScaleFactor={0.74} layoutPriority={1}
-            monospacedDigit opacity={0.85}>{data.stamp}</Text>
-        ) : null}
+        {data ? <WidgetTimeLabel time={data.update} size={10.5 * scale} lock /> : null}
       </HStack>
       {data ? (
         <HStack spacing={4 * scale}>
@@ -243,7 +223,7 @@ export function LockScreenWidget(props: Props) {
   const round = props.family === "accessoryCircular"
   const spoken = data ? [
     round ? "" : data.title, data.notice.detail, data.km == null ? "" : data.km + "公里",
-    data.oilText ? "油量" + data.oilText : "", data.batteryText ? "电量" + data.batteryText : "", data.stamp,
+    data.oilText ? "油量" + data.oilText : "", data.batteryText ? "电量" + data.batteryText : "", data.update.text,
   ].filter(Boolean).join("，") : "暂无车况"
   return (
     <ZStack widgetURL={props.url} accessibilityLabel={spoken} frame={{ maxWidth: Infinity, maxHeight: Infinity }}>

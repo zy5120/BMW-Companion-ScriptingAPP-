@@ -1,5 +1,5 @@
 // 版本号与更新日志（用于「更新展示」sheet 与设置页版本号）
-export const CURRENT_VERSION = "0.6.18"
+export const CURRENT_VERSION = "0.6.21"
 
 export interface VersionNote {
   version: string
@@ -10,6 +10,27 @@ export interface VersionNote {
 // 按新→旧排列，最多保留近 5 条（slice 兜底，超出自动截断；发版时也建议删除最旧条目）。
 // 新增版本时在顶部加一条，并把 CURRENT_VERSION 同步更新。
 export const CHANGELOG: VersionNote[] = [
+  {
+    version: "0.6.21",
+    title: "优化桌面车图显示",
+    notes: [
+      "桌面图标切换为透明或着色外观时，小组件里的车辆图片保留原色。",
+    ],
+  },
+  {
+    version: "0.6.20",
+    title: "优化国庆主题",
+    notes: [
+      "国庆夜色里，城楼上空绽放烟花。下方的宫灯会随剩余油量或电量点亮。",
+    ],
+  },
+  {
+    version: "0.6.19",
+    title: "优化小组件更新时间",
+    notes: [
+      "手动和自动刷新都按最近一次成功同步计时。半小时内显示几分钟前，超过半小时显示具体更新时间。",
+    ],
+  },
   {
     version: "0.6.18",
     title: "优化锁屏和连接状态",

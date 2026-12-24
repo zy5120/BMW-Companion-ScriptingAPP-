@@ -23,9 +23,10 @@ import { letteringPNG } from "./holiday-lettering"
 import { fetchOfficialCarImage, loadCachedCarImage } from "./bmw-client"
 import { loadCustomWallpaper } from "./assets"
 import { isLightGradient, resolveWallpaperKind, wallpaperGradient } from "./wallpaper"
+import { widgetUpdateTime, WidgetTimeLabel } from "./widget-time"
 import { isLockScreenFamily, LockScreenWidget } from "./lock-screen"
 import { BrandLogo } from "./brand-logo"
-import { batteryPercentOf, consumptionDisplay, doorWindowStatus, formatSyncTime, fuelPercentOf, lockInfo, primaryEnergyPercent, displaySafety } from "./formatters"
+import { batteryPercentOf, consumptionDisplay, doorWindowStatus, fuelPercentOf, lockInfo, primaryEnergyPercent, displaySafety } from "./formatters"
 import { refreshConnectedSnapshot, isLoginRequired } from "./refresh"
 import { loadAdaptiveWidgetMap, WidgetMapView, type WidgetMap } from "./map-snapshot"
 import {
@@ -182,11 +183,6 @@ function deepLink(route: "overview" | "status" | "location"): string {
 // 组件刷新失败标志：刷新失败时沿用旧数据，但界面需明确提示（刷新失败/旧数据）
 let WIDGET_REFRESH_FAILED = false
 
-// 统一时间口径：组件里的“更新时间”指最近一次刷新时间（fetchedAt），像普通 App 一样显示“18:05更新”
-function syncTimeText(snapshot: VehicleSnapshot): string {
-  return formatSyncTime(snapshot.fetchedAt)
-}
-
 function consumptionText(snapshot: VehicleSnapshot): string | undefined {
   // 按设置选择类别：上次行程 / 本月平均（实际数据来自哪个周期就显示哪个，与主程序一致）
   const mode = loadSettings().fuelConsumptionMode ?? "lastTrip"
@@ -237,7 +233,9 @@ function CarView({ car, maxHeight = 108 }: { car: UIImage | null; maxHeight?: nu
   return (
     <ZStack frame={{ maxWidth: Infinity, maxHeight }}>
       {car ? (
-        <Image image={car} resizable scaleToFit frame={{ maxWidth: Infinity, maxHeight }} />
+        // iOS 会单独给桌面组件着色。仅保留车图的原色和透明通道，背景仍由系统处理。
+        <Image image={car} renderingMode="original" widgetAccentedRenderingMode="fullColor"
+          resizable scaleToFit frame={{ maxWidth: Infinity, maxHeight }} />
       ) : (
         <Image systemName="car.side.fill" font={46} foregroundStyle={widgetAccent()} />
       )}
@@ -349,7 +347,7 @@ function SmallWidget({ snapshot, car }: { snapshot: VehicleSnapshot; car: UIImag
       <HStack spacing={3}>
         {HOLIDAY && SHOW_GREETING ? <HolidayGreeting id={HOLIDAY} /> : null}
         <Spacer minLength={0} />
-        <Text font={9} lineLimit={1} minScaleFactor={0.68} foregroundStyle={darkColor("secondaryLabel")}>{syncTimeText(snapshot)}</Text>
+        <WidgetTimeLabel time={widgetUpdateTime(snapshot)} size={9} color={darkColor("secondaryLabel")} />
       </HStack>
     </VStack>
   )
@@ -478,9 +476,9 @@ function StatusBoard({ snapshot, car, privacy, height, stretch = false }: {
           {/* 第六行：刷新时间 + 锁车状态 */}
           <HStack spacing={3} frame={{ maxWidth: Infinity, alignment: "leading" }}>
             <Image systemName="clock.fill" font={9} foregroundStyle={darkColor("secondaryLabel")} />
-            <Text font={9} lineLimit={1} minScaleFactor={0.7} foregroundStyle={darkColor("secondaryLabel")}>{safety.reportTime ?? syncTimeText(snapshot)}</Text>
+            <WidgetTimeLabel time={widgetUpdateTime(snapshot)} size={9} color={darkColor("secondaryLabel")} />
             <Spacer minLength={0} />
-            <LockBadge snapshot={snapshot} />
+            <LockBadge snapshot={snapshot} reported={safety.reportTime} />
           </HStack>
         </VStack>
 
@@ -567,14 +565,17 @@ function TireCell({ label, tire }: { label: string; tire?: { pressureBar?: numbe
   )
 }
 
-function LockBadge({ snapshot }: { snapshot: VehicleSnapshot }) {
+function LockBadge({ snapshot, reported }: { snapshot: VehicleSnapshot; reported?: string }) {
   const info = lockInfo(snapshot)
   const color = lockTint(info)
   const icon = info.driving ? "car.fill" : info.locked ? "lock.shield.fill" : "xmark.shield.fill"
   return (
     <HStack spacing={3} padding={{ horizontal: 7, vertical: HOLIDAY ? 1 : 3 }} background={HOLIDAY ? pillBackground() : `${color}1A` as any} clipShape={{ type: "capsule", style: "continuous" }}>
       <Image systemName={icon} font={9} foregroundStyle={color as any} />
-      <Text font={9} fontWeight="semibold" lineLimit={1} minScaleFactor={0.7} foregroundStyle={color as any}>{info.text}</Text>
+      <Text font={9} fontWeight="semibold" lineLimit={1} minScaleFactor={0.7} foregroundStyle={color as any}
+        accessibilityLabel={reported ? reported + "，" + info.text : info.text}>
+        {reported && info.locked ? "上次已锁" : info.text}
+      </Text>
     </HStack>
   )
 }
@@ -744,13 +745,15 @@ async function main() {
       const clock = Date.now()
       const period = intervalMinutes * 60_000
       let next = Math.min(clock + period, boundary?.getTime() ?? Infinity)
-      if (lockScreen && !WIDGET_REFRESH_FAILED && snapshot.source === "network") {
-        const fetched = Date.parse(snapshot.fetchedAt)
-        const due = Math.min(fetched, Date.parse(snapshot.cachedAt)) + period
-        // 命中缓存时保留原来的刷新期限。首分钟后请求一次本地重绘，后续由系统相对时间计时。
+      if (!WIDGET_REFRESH_FAILED && snapshot.source === "network") {
+        // 显示切换和网络刷新使用独立的时间。只重绘时仍沿用原快照的到期点。
+        const cached = Date.parse(snapshot.cachedAt)
+        const last = lockScreen ? Math.min(cached, Date.parse(snapshot.fetchedAt)) : cached
+        const due = last + period
         if (due > clock) next = Math.min(next, due)
-        if (family === "accessoryRectangular" && fetched <= clock && clock < fetched + 60_000) {
-          next = Math.min(next, fetched + 60_000)
+        if (!lockScreen || family === "accessoryRectangular") {
+          const change = widgetUpdateTime(snapshot, clock).changeAt
+          if (change != null) next = Math.min(next, change)
         }
       }
       Widget.present(view, { reloadPolicy: { policy: "after", date: new Date(next) } })

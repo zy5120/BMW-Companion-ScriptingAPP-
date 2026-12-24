@@ -62,7 +62,8 @@ export function meterSVG(id: HolidayId, percent: number | undefined, light = fal
         art = `<path d="M0 0Q-2 -5 2 -6" stroke="${ink("#d2ee71", "#165638")}" stroke-width="1.8" fill="none"/><ellipse cy="1" rx="5.6" ry="4.5" fill="${ink("#ffa12f", "#d55400")}"/><path d="M-4 -1L-1 0L-3 1ZM4 -1L1 0L3 1ZM-3 2Q0 5 3 2Z" fill="${ink("#2b1938", "#2b1938", "#e2e8f1")}"/>`
         break
       case "national":
-        art = `<path d="M0 -6L1.7 -2L6 -1.7L2.8 1.1L3.7 5.4L0 3L-3.7 5.4L-2.8 1.1L-6 -1.7L-1.7 -2Z" fill="${ink("#ffda6a", "#bc1829")}"/>`
+        // 宫灯随油量或电量逐格点亮。
+        art = `<path d="M-3 -5H3M-3 4H3M0 4V6" stroke="${ink("#ffd67d", "#a42114")}" stroke-width="1.35" stroke-linecap="round"/><path d="M-2.8 -4H2.8L4.7 -2V1.3L2.8 3H-2.8L-4.7 1.3V-2Z" fill="${ink("#ffbf48", "#c01822")}"/><rect x="-1.7" y="-4" width="3.4" height="7" rx="1.4" fill="${ink("#fff1a8", "#fc9443", "#b3bfce")}"/>`
         break
       case "newyear":
         art = `<path d="M-5.5 0H5.5M0 -5.5V5.5M-4 -4L4 4M-4 4L4 -4" stroke="${i % 2 ? ink("#84edff", "#085d8a") : ink("#ffc470", "#994700")}" stroke-width="1.5" stroke-linecap="round"/><circle r="1.8" fill="${ink("white", "#ffbe50", "#a5afbd")}"/>`
