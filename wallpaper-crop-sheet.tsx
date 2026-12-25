@@ -1,180 +1,199 @@
-// 壁纸裁切：同一张原图分别裁成「小号（正方形）」和「中/大号（宽幅）」两份背景。
-// 中号与大号组件的背景显示区域一致，所以共用一份宽幅裁切。
+// 车图、车标和背景共用一套取景手势。只有按下保存才生成成品，原图不会被反复裁切。
 import {
-  Button,
-  HStack,
-  Image,
-  Picker,
-  Spacer,
-  Text,
-  VStack,
-  useState,
+  Button, DragGesture, HStack, Image, ImageRenderer, MagnifyGesture, ScrollView,
+  Slider, Spacer, Text, VStack, ZStack, useRef, useState,
 } from "scripting"
-import { saveWallpaperCrops, type WallpaperVariant } from "./assets"
+import {
+  saveVehicleCrop, saveWallpaperCrops, type VehicleAsset, type WallpaperVariant,
+} from "./assets"
+import {
+  CENTER, CROP_RATIO, MAX_ZOOM, cropRect, fitZoom, initialCrop, limitCrop, minZoom, zoomCrop,
+  type Crop, type CropTarget,
+} from "./crop-geometry"
+import {
+  CroppedLayer, DashboardPreview, DimPicker, PreviewRow, SizePicker, ThemeTip,
+  type Layer, type PreviewData,
+} from "./appearance-preview"
+import { loadSnapshot } from "./storage"
 
-const ACCENT = "#166DFF"
-// 预览框宽度（pt）
-const PREVIEW_WIDTH = 300
-// 小号组件 ≈ 1:1；中/大号组件的背景区域 ≈ 2.06:1（1280x620）
-const SMALL_RATIO = 1
-const WIDE_RATIO = 2.06
-// 拖动增量记录（同一时间只会有一处拖动）
-let dragLastX = 0
-let dragLastY = 0
-
-interface Offset {
-  x: number
-  y: number
-}
-
-function frameHeight(variant: WallpaperVariant): number {
-  return Math.round(PREVIEW_WIDTH / (variant === "small" ? SMALL_RATIO : WIDE_RATIO))
-}
-
-// 图片按 cover 方式填满预览框后的显示尺寸（略微放大，避免裁切边缘出现细缝）
-const OVERSCAN = 1.04
-function coverSize(image: UIImage, width: number, height: number): { scale: number; width: number; height: number } {
-  const base = Math.max(width / image.width, height / image.height)
-  const scale = base * OVERSCAN
-  return { scale, width: image.width * scale, height: image.height * scale }
-}
-
-function clampOffset(value: Offset, shown: { width: number; height: number }, width: number, height: number): Offset {
-  const maxX = Math.max(0, (shown.width - width) / 2)
-  const maxY = Math.max(0, (shown.height - height) / 2)
-  return {
-    x: Math.min(maxX, Math.max(-maxX, value.x)),
-    y: Math.min(maxY, Math.max(-maxY, value.y)),
-  }
-}
-
-// 根据预览框与偏移量反推出原图上的裁切矩形
-function cropRect(image: UIImage, width: number, height: number, offset: Offset) {
-  const shown = coverSize(image, width, height)
-  const visibleWidth = width / shown.scale
-  const visibleHeight = height / shown.scale
-  const centerX = image.width / 2 - offset.x / shown.scale
-  const centerY = image.height / 2 - offset.y / shown.scale
-  const x = Math.min(Math.max(0, centerX - visibleWidth / 2), Math.max(0, image.width - visibleWidth))
-  const y = Math.min(Math.max(0, centerY - visibleHeight / 2), Math.max(0, image.height - visibleHeight))
-  return { x, y, width: visibleWidth, height: visibleHeight }
-}
-
-export function WallpaperCropSheet({ source, onCancel, onSaved }: {
+export type EditRequest = {
+  kind: VehicleAsset | "wallpaper"
+  vin?: string
   source: UIImage
-  onCancel: () => void
-  onSaved: () => void
-}) {
-  const [target, setTarget] = useState<WallpaperVariant>("small")
-  const [smallOffset, setSmallOffset] = useState<Offset>({ x: 0, y: 0 })
-  const [wideOffset, setWideOffset] = useState<Offset>({ x: 0, y: 0 })
-  const [error, setError] = useState("")
+  url?: string
+  reusingSource?: boolean
+  saved?: Crop
+  backgrounds?: { small: Crop; wide: Crop }
+}
 
-  const height = frameHeight(target)
-  const offset = target === "small" ? smallOffset : wideOffset
-  const setOffset = target === "small" ? setSmallOffset : setWideOffset
-  const shown = coverSize(source, PREVIEW_WIDTH, height)
-
-  const onDrag = (translation: { width: number; height: number }) => {
-    const dx = translation.width - dragLastX
-    const dy = translation.height - dragLastY
-    dragLastX = translation.width
-    dragLastY = translation.height
-    setOffset(prev => clampOffset({ x: prev.x + dx, y: prev.y + dy }, shown, PREVIEW_WIDTH, height))
+// 缩到小于画框时用透明画布，避免裁掉车头、车尾或横版车标。组件不导入这段代码。
+async function exportAsset(source: UIImage, kind: VehicleAsset, crop: Crop): Promise<UIImage> {
+  if (crop.zoom >= 1) {
+    const result = source.croppedTo(cropRect(source, kind, crop))
+    if (result) return result
   }
+  const width = kind === "logo" ? 192 : 946
+  return ImageRenderer.toUIImage(<CroppedLayer source={source} target={kind} crop={crop} width={width} />,
+    { opaque: false, scale: 1 })
+}
 
-  const save = () => {
-    const small = source.croppedTo(cropRect(source, PREVIEW_WIDTH, frameHeight("small"), smallOffset))
-    const wide = source.croppedTo(cropRect(source, PREVIEW_WIDTH, frameHeight("wide"), wideOffset))
-    if (!small || !wide) {
-      setError("裁切失败，请重试")
+function CropStage({ layer, width, children, onEdit }: {
+  layer: Layer
+  width: number
+  children: import("scripting").VirtualNode
+  onEdit: (value: Crop) => void
+}) {
+  const { source, target, crop } = layer
+  const height = width / CROP_RATIO[target]
+  const drag = useRef({ x: 0, y: 0 })
+  const pinch = useRef(1)
+  // 同时捏合和平移时，各手势只累加本次增量，不重放另一手势的旧坐标。
+  const current = useRef(crop)
+  current.current = crop
+  const update = (next: Crop) => {
+    current.current = next
+    onEdit(next)
+  }
+  const pan = ({ translation }: { translation: { width: number; height: number } }) => {
+    const prev = current.current
+    const x = prev.x + (translation.width - drag.current.x) / width
+    const y = prev.y + (translation.height - drag.current.y) / height
+    drag.current = { x: translation.width, y: translation.height }
+    update(limitCrop(source, target, { zoom: prev.zoom, x, y }))
+  }
+  const magnify = ({ magnification, startAnchor }: { magnification: number; startAnchor: { x: number; y: number } }) => {
+    if (!(magnification > 0)) return
+    const prev = current.current
+    update(zoomCrop(source, target, prev, prev.zoom * magnification / pinch.current, startAnchor))
+    pinch.current = magnification
+  }
+  return (
+    <ZStack frame={{ width, height }} contentShape="rect" clipped
+      highPriorityGesture={DragGesture({ minDistance: 2 }).onChanged(pan).onEnded(e => {
+        pan(e)
+        drag.current = { x: 0, y: 0 }
+      })}
+      simultaneousGesture={typeof MagnifyGesture === "function" ? MagnifyGesture().onChanged(magnify).onEnded(e => {
+        magnify(e)
+        pinch.current = 1
+      }) : undefined}>
+      {children}
+    </ZStack>
+  )
+}
+
+export function CropSheet({ request, data, onCancel, onSaved }: {
+  request: EditRequest
+  data: PreviewData
+  onCancel: () => void
+  onSaved: (kind: EditRequest["kind"], vin?: string) => void
+}) {
+  const { source, kind, vin, saved, backgrounds, reusingSource } = request
+  const wall = kind === "wallpaper"
+  const [variant, setVariant] = useState<WallpaperVariant>("wide")
+  const target: CropTarget = wall ? variant : kind
+  const [crops, setCrops] = useState(() => ({
+    small: limitCrop(source, "small", backgrounds?.small ?? CENTER),
+    wide: limitCrop(source, "wide", backgrounds?.wide ?? CENTER),
+    car: limitCrop(source, "car", saved ?? initialCrop(source, "car")),
+    logo: limitCrop(source, "logo", saved ?? initialCrop(source, "logo")),
+  }))
+  const [dim, setDim] = useState(data.settings.wallpaperDim ?? 0.35)
+  const [hideInfo, setHideInfo] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const saving = useRef(false)
+  const [error, setError] = useState("")
+  const crop = crops[target]
+  const edit = (next: Crop) => setCrops(prev => ({ ...prev, [target]: next }))
+  const layer = { source, target, crop }
+  const screen = Device.screen
+  const width = Math.min(screen.width - 40, target === "logo" ? 184 : target === "small" ? 272 : 364)
+  const height = width / CROP_RATIO[target]
+  const save = async () => {
+    if (saving.current) return
+    saving.current = true
+    setBusy(true)
+    setError("")
+    try {
+      if (wall) {
+        const small = source.croppedTo(cropRect(source, "small", crops.small))
+        const wide = source.croppedTo(cropRect(source, "wide", crops.wide))
+        if (!small || !wide) throw new Error("CROP_FAILED")
+        saveWallpaperCrops(source, small, wide, { small: crops.small, wide: crops.wide }, dim, reusingSource)
+      } else {
+        const image = await exportAsset(source, kind, crop)
+        if (!image) throw new Error("CROP_FAILED")
+        if ((loadSnapshot().vin ?? "").trim().toUpperCase() !== (vin ?? "").trim().toUpperCase()) {
+          throw new Error("VEHICLE_CHANGED")
+        }
+        saveVehicleCrop(kind, vin, source, image, crop, request.url, reusingSource)
+      }
+    } catch (e) {
+      setError(e instanceof Error && e.message === "VEHICLE_CHANGED"
+        ? "当前车辆已切换，请取消后重新选择。" : "图片保存失败，请调整取景或换一张图片再试。")
+      saving.current = false
+      setBusy(false)
       return
     }
-    try {
-      saveWallpaperCrops(source, small, wide)
-      onSaved()
-    } catch {
-      setError("保存失败，请重试")
-    }
+    onSaved(kind, vin)
   }
-
   return (
-    <VStack
-      spacing={16}
-      padding={20}
-      frame={{ maxWidth: Infinity, maxHeight: Infinity, alignment: "topLeading" }}
-      presentationDetents={["large"]}
-      presentationDragIndicator="visible"
-    >
+    <VStack spacing={14} padding={{ horizontal: 18, top: 20 }} presentationDetents={["large"]}
+      presentationDragIndicator="visible" interactiveDismissDisabled={busy}>
       <HStack>
-        <Text font="title3" fontWeight="bold">裁切壁纸</Text>
+        <Button title="取消" action={onCancel} disabled={busy} />
         <Spacer />
-        <Button title="取消" action={onCancel} foregroundStyle="secondaryLabel" />
+        <Text font="headline">{wall ? "调整组件背景" : kind === "car" ? "调整车辆图片" : "调整车辆标志"}</Text>
+        <Spacer />
+        <Button title={busy ? "保存中" : "保存"} action={() => { void save() }}
+          disabled={busy} buttonStyle="borderedProminent" />
       </HStack>
-
-      <Picker
-        value={target}
-        onChanged={(value: string) => {
-          dragLastX = 0
-          dragLastY = 0
-          setTarget(value === "wide" ? "wide" : "small")
-        }}
-        pickerStyle="segmented"
-        label={<Text>裁切尺寸</Text>}
-        labelsHidden
-      >
-        <Text tag="small">小号组件</Text>
-        <Text tag="wide">中 / 大号组件</Text>
-      </Picker>
-
-      <HStack frame={{ maxWidth: Infinity, alignment: "center" }}>
-        <VStack
-          frame={{ width: PREVIEW_WIDTH, height }}
-          clipShape={{ type: "rect", cornerRadius: 16, style: "continuous" }}
-          clipped
-          background="#000000"
-          contentShape="rect"
-          onDragGesture={{
-            onChanged: details => onDrag(details.translation),
-            onEnded: () => {
-              dragLastX = 0
-              dragLastY = 0
-            },
-          }}
-        >
-          <Image
-            image={source}
-            resizable
-            scaleToFill
-            frame={{ width: shown.width, height: shown.height }}
-            offset={{ x: offset.x, y: offset.y }}
-            allowsHitTesting={false}
-          />
-        </VStack>
-      </HStack>
-
-      <Text font="caption" foregroundStyle="secondaryLabel">
-        {target === "small"
-          ? "拖动图片调整位置，框内就是小号组件的背景。"
-          : "拖动图片调整位置，框内就是中号和大号组件共用的背景。"}
-      </Text>
-
       {error ? <Text font="caption" foregroundStyle="#FF453A">{error}</Text> : null}
-
-      <Spacer minLength={0} />
-
-      <VStack spacing={10} frame={{ maxWidth: Infinity }}>
-        <Button
-          title="保存并应用"
-          systemImage="checkmark.circle.fill"
-          action={save}
-          foregroundStyle={ACCENT}
-          frame={{ maxWidth: Infinity }}
-        />
-        <Text font="caption" foregroundStyle="tertiaryLabel">
-          会同时保存两个尺寸：小号用正方形裁切，中号和大号共用宽幅裁切。
-        </Text>
-      </VStack>
+      {wall ? <SizePicker value={variant} onChange={setVariant} /> : null}
+      <ScrollView>
+        <VStack spacing={14} padding={{ bottom: 18 }} frame={{ maxWidth: Infinity }} disabled={busy}>
+          <CropStage key={target} layer={layer} width={width} onEdit={edit}>
+            {wall ? (
+              <DashboardPreview data={data} variant={variant} width={width} layer={layer} dim={dim} hideInfo={hideInfo} />
+            ) : (
+              <ZStack frame={{ width, height }} background={{ light: "#EAF2FF", dark: "#10233F" }}
+                clipShape={{ type: "rect", cornerRadius: 8 }} allowsHitTesting={false}>
+                <CroppedLayer {...layer} width={width} />
+              </ZStack>
+            )}
+          </CropStage>
+          <HStack spacing={8}>
+            <Image systemName="minus.magnifyingglass" foregroundStyle="secondaryLabel" />
+            <Slider min={minZoom(source, target)} max={MAX_ZOOM} step={0.01} value={crop.zoom}
+              label={<Text>图片缩放</Text>} labelsHidden
+              onChanged={value => edit(zoomCrop(source, target, crop, value))} />
+            <Image systemName="plus.magnifyingglass" foregroundStyle="secondaryLabel" />
+            <Text font="caption" monospacedDigit frame={{ width: 44 }}>{`${Math.round(crop.zoom * 100)}%`}</Text>
+          </HStack>
+          <HStack spacing={12}>
+            {wall ? (
+              <Button title={hideInfo ? "显示车况" : "只看背景"} action={() => setHideInfo(value => !value)} />
+            ) : (
+              <Button title="完整显示" action={() => edit({ ...CENTER, zoom: fitZoom(source, target) })} />
+            )}
+            {!wall ? <Button title="填满画框" action={() => edit(CENTER)} /> : null}
+            <Spacer />
+            <Button title="重置" action={() => edit(initialCrop(source, target))} />
+          </HStack>
+          {wall ? <DimPicker value={dim} onChange={setDim} /> : null}
+          <Text font="caption" foregroundStyle="secondaryLabel" frame={{ maxWidth: Infinity, alignment: "leading" }}>
+            {wall
+              ? "拖动背景，双指或滑杆缩放。两个尺寸可分别调整，保存时一起应用。"
+              : "拖动图片调整位置，双指或滑杆缩放。浅蓝或深蓝底色仅用于取景，留白会保留透明。"}
+          </Text>
+          {wall ? <ThemeTip title={data.activeTheme} /> : (
+            <VStack spacing={10} alignment="leading">
+              <Text font="headline">组件预览</Text>
+              <PreviewRow data={data} layer={layer} />
+            </VStack>
+          )}
+        </VStack>
+      </ScrollView>
     </VStack>
   )
 }

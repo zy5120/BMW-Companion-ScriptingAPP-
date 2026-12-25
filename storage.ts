@@ -115,9 +115,10 @@ export function widgetAppearance(settings: CompanionSettings = loadSettings()): 
   return settings.alwaysDarkBackground === true ? "dark" : "system"
 }
 
-export function saveSettings(settings: CompanionSettings): CompanionSettings {
+export function saveSettings(settings: CompanionSettings, requireSuccess = false): CompanionSettings {
   const next = { ...defaultSettings, ...settings, schemaVersion: 1 as const }
-  Storage.set(SETTINGS_KEY, next, SHARED)
+  const saved = Storage.set(SETTINGS_KEY, next, SHARED)
+  if (requireSuccess && saved === false) throw new Error("SETTINGS_WRITE_FAILED")
   return next
 }
 
@@ -290,6 +291,7 @@ function isValidSnapshot(value: VehicleSnapshot | null): value is VehicleSnapsho
     value.localVehicleId &&
     value.identity?.displayName &&
     value.access?.lock &&
+    value.energy && typeof value.energy === "object" &&
     Array.isArray(value.checks) &&
     typeof value.cachedAt === "string" &&
     Number.isFinite(Date.parse(value.cachedAt)) &&

@@ -1,7 +1,8 @@
 // 自定义素材（车辆图 / 组件壁纸）
 // 统一存放在 App Group 目录：主 App 与桌面组件都能读取，退出登录/清理缓存不会丢。
 // 命名带脚本命名空间，同一设备安装多个本脚本时互不覆盖。
-import { loadSettings, scriptKeyNamespace } from "./storage"
+import type { Crop } from "./crop-geometry"
+import { loadSettings, saveSettings, scriptKeyNamespace } from "./storage"
 
 // 车辆图最长边（组件里最大也就 ~200pt，1600px 足够清晰且体积可控）
 const CAR_MAX_EDGE = 1600
@@ -11,7 +12,7 @@ const WALLPAPER_MAX_EDGE = 2000
 const WALLPAPER_QUALITY = 0.85
 // 裁切后的输出尺寸：小号是正方形，中/大号是宽幅（两者显示区域一致）
 const WALLPAPER_SMALL_SIZE = { width: 640, height: 640 }
-const WALLPAPER_WIDE_SIZE = { width: 1280, height: 620 }
+const WALLPAPER_WIDE_SIZE = { width: 1280, height: 598 }
 
 export type WallpaperVariant = "small" | "wide"
 
@@ -44,14 +45,51 @@ function normalized(image: UIImage, maxEdge: number): UIImage {
   return image.preparingThumbnail({ width, height }) ?? image
 }
 
-function writeImage(image: UIImage, path: string, jpeg: boolean): void {
-  const data = jpeg ? image.toJPEGData(WALLPAPER_QUALITY) : image.toPNGData()
-  if (!data) throw new Error("IMAGE_ENCODE_FAILED")
-  // 先写临时文件再改名，避免写到一半中断留下损坏的图片
-  const temp = `${path}.tmp`
-  FileManager.writeAsDataSync(temp, data)
-  if (FileManager.existsSync(path)) FileManager.removeSync(path)
-  FileManager.renameSync(temp, path)
+type ImageFile = { image: UIImage; path: string; jpeg?: boolean }
+
+function drop(path: string) {
+  try { if (FileManager.existsSync(path)) FileManager.removeSync(path) } catch {}
+}
+
+// 源图、成品和裁切记录一起提交。写入途中出错时回滚，避免已有车图丢失或两种尺寸不同步。
+function commitImages(files: ImageFile[], commitSettings: () => void) {
+  const stamp = Date.now() + "-" + Math.random().toString(36).slice(2)
+  const items = files.map(file => ({
+    ...file, temp: file.path + "." + stamp + (file.jpeg ? ".jpg" : ".png"),
+    backup: file.path + "." + stamp + ".old", backedUp: false, installed: false,
+  }))
+  try {
+    for (const { image, temp, jpeg } of items) {
+      const data = jpeg ? image.toJPEGData(WALLPAPER_QUALITY) : image.toPNGData()
+      if (!data) throw new Error("IMAGE_ENCODE_FAILED")
+      FileManager.writeAsDataSync(temp, data)
+      if (!UIImage.fromFile(temp)) throw new Error("IMAGE_READBACK_FAILED")
+    }
+    for (const item of items) {
+      if (FileManager.existsSync(item.path)) {
+        FileManager.renameSync(item.path, item.backup)
+        item.backedUp = true
+      }
+      FileManager.renameSync(item.temp, item.path)
+      item.installed = true
+    }
+    commitSettings()
+  } catch (error) {
+    for (const item of items) {
+      if (item.installed) drop(item.path)
+      if (item.backedUp) {
+        try { FileManager.renameSync(item.backup, item.path) } catch {}
+      }
+    }
+    throw error
+  } finally {
+    for (const item of items) drop(item.temp)
+  }
+  for (const item of items) if (item.backedUp) drop(item.backup)
+}
+
+function readImage(path: string): UIImage | null {
+  try { return FileManager.existsSync(path) ? UIImage.fromFile(path) : null } catch { return null }
 }
 
 // ---------- 自定义车辆图 ----------
@@ -67,6 +105,7 @@ function activeCarPath(vin?: string): string | null {
     }
     // 旧版仅有本地文件，无更新时间。明确恢复默认后，演示模式也要忽略旧图。
     if (settings.customCarImageEnabled === false && settings.customCarImageUpdatedAt) return null
+    if (key && settings.customCarCrops?.demo) return null
     const legacy = customCarImagePath()
     if (FileManager.existsSync(legacy)) return legacy
   } catch {}
@@ -86,41 +125,86 @@ export function loadCustomCarImage(vin?: string): UIImage | null {
   }
 }
 
-// 从网络链接下载车辆图并保存到本地。链接必须是 http/https。
-export async function downloadCustomCarImage(url: string, vin?: string): Promise<UIImage> {
+// 下载和选择相册都只返回草稿，用户确认前不写入共享目录。
+export async function downloadCustomCarImage(url: string): Promise<UIImage> {
   const trimmed = url.trim()
   if (!/^https?:\/\//i.test(trimmed)) throw new Error("URL_INVALID")
   let image: UIImage | null = null
+  let timer: ReturnType<typeof setTimeout> | undefined
   try {
     image = await Promise.race([
       UIImage.fromURL(trimmed),
-      new Promise<null>(resolve => setTimeout(() => resolve(null), 15000)),
+      new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 15000) }),
     ])
   } catch {
     image = null
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
   }
   if (!image) throw new Error("IMAGE_DOWNLOAD_FAILED")
-  const scaled = normalized(image, CAR_MAX_EDGE)
-  writeImage(scaled, customCarImagePath(vin), false)
-  return scaled
+  return normalized(image, CAR_MAX_EDGE)
 }
 
-// 从视频里选图不适合车辆展示，这里只处理相册图片：归一化后覆盖本地车辆图
-const CAR_LIBRARY_MAX_EDGE = 1200
-
-export async function pickCarImageFromLibrary(vin?: string): Promise<UIImage | null> {
+export async function pickCarImageFromLibrary(): Promise<UIImage | null> {
   const picked = await Photos.pickPhotos(1)
-  const source = picked && picked.length > 0 ? picked[0] : null
-  if (!source) return null
-  const scaled = normalized(source, CAR_LIBRARY_MAX_EDGE)
-  writeImage(scaled, customCarImagePath(vin), false)
-  return scaled
+  return picked?.[0] ? normalized(picked[0], CAR_MAX_EDGE) : null
 }
 
-export function removeCustomCarImage(vin?: string): void {
-  try {
-    if (FileManager.existsSync(customCarImagePath(vin))) FileManager.removeSync(customCarImagePath(vin))
-  } catch {}
+export type VehicleAsset = "car" | "logo"
+
+function assetPath(kind: VehicleAsset, vin?: string) {
+  const path = customCarImagePath(vin)
+  return kind === "logo" ? path.replace("/custom-car-", "/custom-logo-") : path
+}
+
+function sourcePath(kind: VehicleAsset, vin?: string) {
+  return assetPath(kind, vin).replace(/\.png$/, "-source.png")
+}
+
+export function loadVehicleSource(kind: VehicleAsset, vin?: string): UIImage | null {
+  return readImage(sourcePath(kind, vin))
+}
+
+export function loadCustomLogo(vin?: string): UIImage | null {
+  try { return readImage(assetPath("logo", vin)) } catch { return null }
+}
+
+export function saveCarPreference(vin: string | undefined, url: string, crop?: Crop) {
+  const s = { ...loadSettings() }
+  const key = vin?.trim().toUpperCase()
+  const updatedAt = new Date().toISOString()
+  if (crop) s.customCarCrops = { ...s.customCarCrops, [key || "demo"]: crop }
+  if (key) {
+    s.customCarImageUrlByVin = { ...s.customCarImageUrlByVin, [key]: url }
+    s.customCarImageEnabledByVin = { ...s.customCarImageEnabledByVin, [key]: !!crop }
+    s.customCarImageUpdatedAtByVin = { ...s.customCarImageUpdatedAtByVin, [key]: updatedAt }
+  } else {
+    s.customCarImageUrl = url
+    s.customCarImageEnabled = !!crop
+    s.customCarImageUpdatedAt = updatedAt
+  }
+  saveSettings(s, true)
+}
+
+export function saveVehicleCrop(kind: VehicleAsset, vin: string | undefined, source: UIImage,
+  image: UIImage, crop: Crop, url = "", reusingSource = false): UIImage {
+  // 组件只读小尺寸透明 PNG，只有再次编辑才读取原图。
+  const output = normalized(image, kind === "logo" ? 192 : 960)
+  const files = [{ path: assetPath(kind, vin), image: output }]
+  if (!reusingSource) files.push({ path: sourcePath(kind, vin), image: source })
+  commitImages(files, () => {
+    if (kind === "car") return saveCarPreference(vin, url, crop)
+    const s = loadSettings()
+    const key = vin?.trim().toUpperCase() || "demo"
+    saveSettings({ ...s, customLogoCrops: { ...s.customLogoCrops, [key]: crop } }, true)
+  })
+  return output
+}
+
+export function restoreBrandLogo(vin?: string) {
+  const path = assetPath("logo", vin)
+  if (exists(path)) FileManager.removeSync(path)
+  drop(sourcePath("logo", vin))
 }
 
 // ---------- 组件壁纸 ----------
@@ -143,8 +227,7 @@ export function loadCustomWallpaper(variant: WallpaperVariant = "wide"): UIImage
     ? [wallpaperVariantPath("small"), wallpaperVariantPath("wide"), customWallpaperPath()]
     : [wallpaperVariantPath("wide"), customWallpaperPath(), wallpaperVariantPath("small")]
   for (const path of candidates) {
-    if (!exists(path)) continue
-    const image = UIImage.fromFile(path)
+    const image = readImage(path)
     if (image) return image
   }
   return null
@@ -173,10 +256,16 @@ export async function pickWallpaperSource(): Promise<UIImage | null> {
 }
 
 // 保存裁切源图 + 两个尺寸的成品
-export function saveWallpaperCrops(source: UIImage, small: UIImage, wide: UIImage): void {
-  writeImage(normalized(source, WALLPAPER_MAX_EDGE), wallpaperSourcePath(), true)
-  writeImage(small.preparingThumbnail(WALLPAPER_SMALL_SIZE) ?? small, wallpaperVariantPath("small"), true)
-  writeImage(wide.preparingThumbnail(WALLPAPER_WIDE_SIZE) ?? wide, wallpaperVariantPath("wide"), true)
+export function saveWallpaperCrops(source: UIImage, small: UIImage, wide: UIImage,
+  crops: { small: Crop; wide: Crop }, dim: number, reusingSource = false): void {
+  const files: ImageFile[] = [
+    { path: wallpaperVariantPath("small"), image: small.preparingThumbnail(WALLPAPER_SMALL_SIZE) ?? small, jpeg: true },
+    { path: wallpaperVariantPath("wide"), image: wide.preparingThumbnail(WALLPAPER_WIDE_SIZE) ?? wide, jpeg: true },
+  ]
+  if (!reusingSource) files.push({ path: wallpaperSourcePath(), image: source, jpeg: true })
+  commitImages(files, () => saveSettings({
+    ...loadSettings(), wallpaperKind: "photo", wallpaperCrops: crops, wallpaperDim: dim,
+  }, true))
 }
 
 export function removeCustomWallpaper(): void {

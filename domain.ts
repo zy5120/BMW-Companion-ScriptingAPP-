@@ -1,3 +1,4 @@
+import type { Crop } from "./crop-geometry"
 import type { HolidayId } from "./holiday-calendar"
 
 export type EnergyType = "fuel" | "electric" | "hybrid" | "unknown"
@@ -160,6 +161,9 @@ export interface CompanionSettings {
   customCarImageUrlByVin?: Record<string, string>
   customCarImageEnabledByVin?: Record<string, boolean>
   customCarImageUpdatedAtByVin?: Record<string, string>
+  customCarCrops?: Record<string, Crop>
+  customLogoCrops?: Record<string, Crop>
+  wallpaperCrops?: { small: Crop; wide: Crop }
   // 自定义壁纸（从系统相册选择，保存到 App Group；作为组件背景铺满显示）
   // legacy：早期版本只有这个开关，现已由 wallpaperKind 取代（仅用于兼容迁移）
   customWallpaperEnabled?: boolean

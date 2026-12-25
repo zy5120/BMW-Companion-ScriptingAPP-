@@ -1,7 +1,8 @@
 // 品牌车标：全部用形状绘制并内置在代码里。
 // 之前用 Wikimedia 的远程 logo，在国内网络/组件进程里经常加载失败（超时就退回系统图标），
 // 所以改成不依赖网络的内置画法：矢量、任意尺寸都清晰，离线也不会丢。
-import { Circle, HStack, Rectangle, Text, VStack, ZStack } from "scripting"
+import { loadCustomLogo } from "./assets"
+import { Image, Circle, HStack, Rectangle, Text, VStack, ZStack } from "scripting"
 
 const BMW_BLUE = "#0066B1"
 const BADGE_BG = "#0B0B0B"
@@ -50,12 +51,19 @@ function MiniBadge({ size, onDark }: { size: number; onDark: boolean | "system" 
   )
 }
 
-export function BrandLogo({ brand, size, onDark = false }: {
+export function BrandLogo({ brand, size, onDark = false, vin, custom }: {
+  vin?: string
+  custom?: UIImage | null
   brand?: string | null
   size: number
   // 是否位于深色背景（图片壁纸 / 深色渐变 / 强制深色）上
   onDark?: boolean | "system"
 }) {
+  const image = custom === undefined ? loadCustomLogo(vin) : custom
+  if (image) {
+    return <Image image={image} renderingMode="original" widgetAccentedRenderingMode="fullColor"
+      resizable scaleToFit frame={{ width: size, height: size }} />
+  }
   return (brand ?? "").trim().toLowerCase() === "mini"
     ? <MiniBadge size={size} onDark={onDark} />
     : <BmwRoundel size={size} />

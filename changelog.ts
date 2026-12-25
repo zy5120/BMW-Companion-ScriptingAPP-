@@ -1,5 +1,5 @@
 // 版本号与更新日志（用于「更新展示」sheet 与设置页版本号）
-export const CURRENT_VERSION = "0.6.24"
+export const CURRENT_VERSION = "0.6.25"
 
 export interface VersionNote {
   version: string
@@ -10,6 +10,17 @@ export interface VersionNote {
 // 按新→旧排列，最多保留近 5 条（slice 兜底，超出自动截断；发版时也建议删除最旧条目）。
 // 新增版本时在顶部加一条，并把 CURRENT_VERSION 同步更新。
 export const CHANGELOG: VersionNote[] = [
+  {
+    version: "0.6.25",
+    title: "自定义车图和车标，改善组件加载",
+    notes: [
+      "针对部分车友遇到的白屏调整了加载方式。网络超时时，组件会优先显示上次成功获取的车况，请留意更新时间。",
+      "点首页右上角的调色盘，从相册或链接选好车图，就能边预览边缩放、裁切。保存后也能重新调整。",
+      "首页续航卡片里的车图放大了，换图后会和桌面组件同步显示。",
+      "调整背景时能直接看到车图和车况。小号和中大号可以分别取景，调节亮暗或渐变颜色时也能实时预览。",
+      "每辆车都能单独设置 Logo，支持透明 PNG，随时可以恢复默认车标。",
+    ],
+  },
   {
     version: "0.6.24",
     title: "优化软件体验",

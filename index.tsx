@@ -31,6 +31,7 @@ import {
 } from "scripting"
 import { ConnectionPage } from "./connection-page"
 import { CustomizePage } from "./customize-page"
+import { onCarImageChanged } from "./appearance-events"
 import { syncSchedules } from "./holiday-sync"
 import { holidayMode } from "./holiday-themes"
 import { checkOfficialCarImage, loadCachedCarImage } from "./bmw-client"
@@ -104,8 +105,6 @@ function sourceLabel(snapshot: VehicleSnapshot): string {
   if (snapshot.source === "unavailable") return "暂无数据"
   return "演示数据"
 }
-
-// 品牌车标已改为内置矢量绘制（见 brand-logo.tsx），不再依赖远程图片
 
 declare const Dialog: any
 declare const Safari: any
@@ -281,6 +280,13 @@ function energyTypeLabel(snapshot: VehicleSnapshot): string {
   }
 }
 
+// 车标和车图共用保存通知，预览或取消不会改动车况页。
+function useCarImageRevision(vin?: string): number {
+  const [revision, setRevision] = useState(0)
+  useEffect(() => onCarImageChanged(vin, () => setRevision(value => value + 1)), [vin])
+  return revision
+}
+
 function EnergyHero({ snapshot }: { snapshot: VehicleSnapshot }) {
   // 百分比缺失时直接显示升数或占位，不创建会显示空油箱的 Gauge。
   const level = primaryEnergyPercent(snapshot)
@@ -292,31 +298,32 @@ function EnergyHero({ snapshot }: { snapshot: VehicleSnapshot }) {
   const consumption = consumptionDisplay(snapshot, consumptionMode)
   const consumptionLabel = consumption?.label ?? ""
   const consumptionText = consumption?.text
-  // 车图优先用本地缓存（自定义图 > App Group 官方图），无缓存时再请求官方图（按 VIN）
-  const carImageKey = `${customCarImageConfig(snapshot.vin).updatedAt}:${snapshot.vin ?? ""}`
-  const [carImage, setCarImage] = useState<UIImage | null>(() => loadCachedCarImage(snapshot))
+  // 保存或还原后只重读当前车图，无需等下一轮车况刷新。重新进入页面也核对保存时间。
+  const revision = useCarImageRevision(snapshot.vin)
+  const config = customCarImageConfig(snapshot.vin)
+  const carImageKey = `${snapshot.localVehicleId}:${config.enabled}:${config.updatedAt}:${revision}`
+  const cached = useMemo(() => loadCachedCarImage(snapshot), [snapshot, carImageKey])
+  const [download, setDownload] = useState<{ key: string; vin?: string; image: UIImage } | null>(null)
+  // 切换车辆时不能短暂显示上一辆车的图，迟到的官方图也不能覆盖用户刚换的图。
+  const carImage = cached ?? (download?.key === carImageKey && download.vin === snapshot.vin ? download.image : null)
   useEffect(() => {
+    if (cached) return
     let cancelled = false
-    const cached = loadCachedCarImage(snapshot)
-    if (cached) {
-      setCarImage(cached)
-    } else {
-      setCarImage(null)
-      checkOfficialCarImage(snapshot)
-        .then(result => {
-          if (cancelled) return
-          if (result.image) setCarImage(loadCachedCarImage(snapshot) ?? result.image)
-          if (result.saved) Widget.reloadAll()
-        })
-        .catch(() => {})
-    }
+    checkOfficialCarImage(snapshot)
+      .then(result => {
+        if (cancelled) return
+        if (result.image) setDownload({ key: carImageKey, vin: snapshot.vin, image: loadCachedCarImage(snapshot) ?? result.image })
+        if (result.saved) Widget.reloadAll()
+      })
+      .catch(() => {})
     return () => { cancelled = true }
   // 同一辆车首次下载失败，刷新车况获得新快照后也应重新检查。
-  }, [snapshot, carImageKey])
+  }, [snapshot, carImageKey, cached])
+  const gaugeSize = carImage ? 66 : 76
   return (
     <HStack
-      spacing={12}
-      padding={16}
+      spacing={carImage ? 8 : 12}
+      padding={carImage ? { horizontal: 12, vertical: 14 } : 16}
       background={{ light: "#EAF2FF", dark: "#10233F" } as any}
       clipShape={{ type: "rect", cornerRadius: 24, style: "continuous" }}
       frame={{ maxWidth: Infinity, alignment: "leading" }}
@@ -330,16 +337,16 @@ function EnergyHero({ snapshot }: { snapshot: VehicleSnapshot }) {
           tint={ACCENT}
           label={<Image systemName={electric ? "bolt.fill" : "fuelpump.fill"} />}
           currentValueLabel={<Text font="headline" fontWeight="bold">{`${Math.round(level)}%`}</Text>}
-          frame={{ width: 76, height: 76 }}
+          frame={{ width: gaugeSize, height: gaugeSize }}
         />
       ) : (
-        <VStack spacing={4} frame={{ width: 76, height: 76 }} foregroundStyle={ACCENT}
+        <VStack spacing={4} frame={{ width: gaugeSize, height: gaugeSize }} foregroundStyle={ACCENT}
           accessibilityLabel={liters ? `剩余油量 ${liters}` : `${fuelElectricityLabel(snapshot)}暂无数据`}>
           <Image systemName={electric ? "bolt.fill" : "fuelpump.fill"} font={19} />
           <Text font={21} fontWeight="bold" lineLimit={1} minScaleFactor={0.7} monospacedDigit>{liters ?? "—"}</Text>
         </VStack>
       )}
-      <VStack alignment="leading" spacing={2} layoutPriority={2} frame={{ maxWidth: Infinity, alignment: "leading" }}>
+      <VStack alignment="leading" spacing={2} frame={{ minWidth: 96, maxWidth: Infinity, alignment: "leading" }}>
         <Text font="caption" foregroundStyle="secondaryLabel" lineLimit={1} minScaleFactor={0.7}>
           预计剩余续航
         </Text>
@@ -368,10 +375,13 @@ function EnergyHero({ snapshot }: { snapshot: VehicleSnapshot }) {
       </VStack>
       {carImage ? (
         <Image
+          key={carImageKey}
           image={carImage}
           resizable
           scaleToFit
-          frame={{ width: 82, height: 56 }}
+          layoutPriority={1}
+          frame={{ minWidth: 80, idealWidth: 144, maxWidth: 172, minHeight: 84, maxHeight: 84 }}
+          accessibilityLabel={snapshot.identity.displayName + " 车辆图片"}
         />
       ) : null}
     </HStack>
@@ -383,6 +393,7 @@ function VehicleHeader({ snapshot, refreshing = false, refreshResult = null }: {
   refreshing?: boolean
   refreshResult?: "success" | "failure" | null
 }) {
+  const revision = useCarImageRevision(snapshot.vin)
   // 刷新时间：按 App 习惯展示（刚刚更新 / N 分钟前更新 / N 小时前更新 / 日期时间），基于最近一次刷新时间 fetchedAt
   const fetchedMs = Date.parse(snapshot.fetchedAt)
   const fetchedAgeMinutes = Number.isFinite(fetchedMs) ? Math.max(0, (Date.now() - fetchedMs) / 60000) : Number.POSITIVE_INFINITY
@@ -422,7 +433,8 @@ function VehicleHeader({ snapshot, refreshing = false, refreshResult = null }: {
           </Text>
         </VStack>
         <Spacer />
-        <BrandLogo brand={snapshot.identity.brand} size={40} onDark={Device.colorScheme === "dark"} />
+        <BrandLogo key={`${snapshot.localVehicleId}:${revision}`} vin={snapshot.vin}
+          brand={snapshot.identity.brand} size={40} onDark={Device.colorScheme === "dark"} />
       </HStack>
       <HStack spacing={8}>
         <StatusPill icon={pillIcon} title={pillTitle} color={pillColor} spinning={pillSpinning} />
