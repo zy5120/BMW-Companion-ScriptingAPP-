@@ -1,8 +1,8 @@
 // 诊断只保留白名单分类和数值。不要持久化异常原文、堆栈、文件路径、网址或车辆数据。
 export type Part = "car" | "logo" | "background" | "letters" | "meter"
-export type ImageState = "ok" | "missing" | "default" | "stale" | "oversize" | "decode" | "read"
-export type ImageProbe = (part: Part, state: ImageState, bytes?: number, image?: UIImage) => void
-export type Images = Partial<Record<Part, { state: ImageState; bytes?: number; w?: number; h?: number }>>
+export type ImageState = "ok" | "missing" | "default" | "stale" | "signature" | "changed" | "oversize" | "decode" | "read"
+export type ImageProbe = (part: Part, state: ImageState, bytes?: number, image?: UIImage, fallback?: "legacy") => void
+export type Images = Partial<Record<Part, { state: ImageState; fallback?: "legacy"; bytes?: number; w?: number; h?: number }>>
 export type Fault = { code: string; line?: string }
 
 export function classifyError(error: unknown): Fault {
@@ -21,9 +21,10 @@ export function classifyError(error: unknown): Fault {
 
 // 只量已使用的图片，不再解码一遍，也不保存 UIImage。
 export function measureImages(images: Images): ImageProbe {
-  return (part, state, bytes, image) => {
+  return (part, state, bytes, image, fallback) => {
     try {
       const entry: Images[Part] = { state }
+      if (fallback) entry.fallback = fallback
       if (bytes != null && Number.isFinite(bytes) && bytes > 0) entry.bytes = Math.round(bytes)
       if (image) {
         const scale = image.scale || 1

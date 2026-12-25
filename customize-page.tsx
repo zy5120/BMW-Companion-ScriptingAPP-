@@ -41,7 +41,7 @@ import {
   colorToHex,
   resolveWallpaperKind,
 } from "./wallpaper"
-import { customCarImageConfig, customDisplayNameFor, loadSettings, loadSnapshot, saveSettings } from "./storage"
+import { customCarImageConfig, customDisplayNameFor, loadSettings, loadSnapshot, saveSettings, widgetImageQuality } from "./storage"
 import { formatSyncTime } from "./formatters"
 import { WidgetPreviewPage } from "./widget-preview-page"
 import { CropSheet, type EditRequest } from "./wallpaper-crop-sheet"
@@ -54,7 +54,7 @@ import { fixedGreeting, getHoliday } from "./holiday-calendar"
 import { requestReload, traceFailure } from "./widget-sync"
 import { prepareToday } from "./holiday-window"
 import { savedSchedules } from "./holiday-sync"
-import { DEFAULT_FIXED_THEME, HOLIDAYS, HOLIDAY_IDS, holidayLabel, holidayMode, isHolidayId } from "./holiday-themes"
+import { DEFAULT_FIXED_THEME, HOLIDAY_NAMES, HOLIDAY_IDS, holidayLabel, holidayMode, isHolidayId } from "./holiday-themes"
 
 const ACCENT = "#166DFF"
 
@@ -65,7 +65,7 @@ function savedCarSource(image: UIImage | null, url: string): CarSource {
 }
 
 type AppearanceSettings = Pick<CompanionSettings,
-  "alwaysDarkBackground" | "holidayThemesEnabled" | "holidayThemesAutomatic" | "fixedHolidayTheme" | "holidaySimple">
+  "alwaysDarkBackground" | "holidayThemesEnabled" | "holidayThemesAutomatic" | "fixedHolidayTheme" | "holidaySimple" | "imageQuality">
 
 // 首页调色盘和设置指向同一页。只写入本次改动，返回时重新读取共享设置。
 function useWidgetAppearanceSettings(initial: AppearanceSettings, notify: () => void) {
@@ -111,7 +111,7 @@ export function CustomizePage() {
     ? "当前使用日常外观。开启后可按日期自动切换，也可以固定一套主题。"
     : theme === "auto"
       ? `假期前 3 天开始换装，平安夜、圣诞节、除夕和初一分别换新画面。关闭自动后，可从 ${HOLIDAY_IDS.length} 款中任选一款。`
-      : `全年使用「${HOLIDAYS[theme].title}」，仅在${theme === "firstday" ? "初一至春节假期结束" : HOLIDAYS[theme].name + "期间"}显示祝福语。`
+      : `全年使用「${HOLIDAY_NAMES[theme].title}」，仅在${theme === "firstday" ? "初一至春节假期结束" : HOLIDAY_NAMES[theme].name + "期间"}显示祝福语。`
 
   // ---------- 无胎压占位文案 ----------
   const [noTiresLine1, setNoTiresLine1] = useState(settings0.noTiresLine1 ?? "")
@@ -179,7 +179,7 @@ export function CustomizePage() {
     snapshot, car, logo, photos, activeHoliday,
     showGreeting: theme && theme !== "auto" ? fixedGreeting(theme, today, schedules).visible : !!activeHoliday,
     settings: { ...settings0, wallpaperKind, wallpaperDim, wallpaperColorTop: gradientTop, wallpaperColorBottom: gradientBottom },
-    activeTheme: activeHoliday ? HOLIDAYS[activeHoliday].title : undefined,
+    activeTheme: activeHoliday ? HOLIDAY_NAMES[activeHoliday].title : undefined,
   }
   const syncAppearancePage = () => {
     if (carBusy || activeDraft.current) return
@@ -359,7 +359,7 @@ export function CustomizePage() {
     >
       <Section
         header={<Text font="headline">组件外观</Text>}
-        footer={<Text font="caption">{themeHint}{theme !== null ? "遇到白屏时可打开简洁节日模式，保留配色和祝福语，省去插画和装饰。" : ""}深色开关只影响桌面组件及其地图。锁屏颜色跟随系统，App 地图跟随页面。</Text>}
+        footer={<Text font="caption">{themeHint}清晰度同时调整车图和背景。「原画」保留更多细节，占用内存也更多。遇到白屏可切回「轻量」。</Text>}
       >
         <Toggle title="启用节假日主题" value={theme !== null}
           onChanged={(value: boolean) => persist({ holidayThemesEnabled: value })} />
@@ -378,6 +378,17 @@ export function CustomizePage() {
           <Toggle title="简洁节日模式" value={appearance.holidaySimple === true}
             onChanged={(value: boolean) => persist({ holidaySimple: value })} />
         ) : null}
+        <Picker title="图片清晰度" pickerStyle="menu" value={widgetImageQuality(appearance)}
+          onChanged={(value: string) => {
+            if (value !== "compact" && value !== "clear" && value !== "original") return
+            const imageQuality = value
+            persist({ imageQuality })
+            prepareWidgetImages(vin, true, imageQuality)
+          }}>
+          <Text tag="compact">轻量</Text>
+          <Text tag="clear">清晰</Text>
+          <Text tag="original">原画</Text>
+        </Picker>
         <Toggle title="浅色模式下也显示深色背景" value={appearance.alwaysDarkBackground === true}
           onChanged={(value: boolean) => persist({ alwaysDarkBackground: value })} />
       </Section>

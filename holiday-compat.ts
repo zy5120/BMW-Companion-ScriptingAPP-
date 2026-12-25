@@ -1,3 +1,4 @@
+import type { ImageQuality } from "./domain"
 // iOS 17 桌面只使用打包好的小图。没有数据或素材损坏时保留数字和原生底色。
 import { Script, type DynamicImageSource } from "scripting"
 import type { HolidayId } from "./holiday-calendar"
@@ -63,16 +64,16 @@ function variants(
   }
 }
 
-export function preparedBackground(id: HolidayId, small: boolean, appearance: WidgetAppearance, probe?: ImageProbe) {
+export function preparedBackground(id: HolidayId, small: boolean, appearance: WidgetAppearance, probe?: ImageProbe, quality: ImageQuality = "compact") {
   return variants(appearance, "background", probe, light => {
-    const path = holidayWallpaperPath(id, small, light)
+    const path = holidayWallpaperPath(id, small, light, quality)
     return path ? { path } : null
   })
 }
 
-export function preparedLettering(id: HolidayId, appearance: WidgetAppearance, probe?: ImageProbe) {
+export function preparedLettering(id: HolidayId, appearance: WidgetAppearance, probe?: ImageProbe, original = false) {
   return variants(appearance, "letters", probe, light => {
-    const path = letteringPath(id, light)
+    const path = letteringPath(id, light, original)
     return path ? { path } : null
   })
 }

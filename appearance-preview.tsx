@@ -1,3 +1,4 @@
+import type { ImageQuality } from "./domain"
 // 相册裁切与外观列表使用相同的尺寸和桌面前景。只读最近一次车况，拖动时不发请求、不生成位图。
 import {
   GeometryReader, HStack, Image, Picker, Rectangle, Text, VStack, ZStack, useMemo, useState,
@@ -6,6 +7,7 @@ import type { CompanionSettings, VehicleSnapshot } from "./domain"
 import type { WallpaperVariant } from "./assets"
 import { CROP_RATIO, placement, type Crop, type CropTarget } from "./crop-geometry"
 import { wallpaperGradient } from "./wallpaper"
+import { widgetImageQuality } from "./storage"
 import { holidayWallpaper } from "./holiday-art"
 import { letteringPath } from "./holiday-lettering"
 import { HOLIDAYS } from "./holiday-themes"
@@ -52,7 +54,7 @@ function DraftLayer({ layer }: { layer: Layer }) {
 }
 
 // 编辑车图和车标时按当前主题合成。编辑背景时始终露出待选的日常背景。
-function previewTheme(id: HolidayId | null, variant: WallpaperVariant, light: boolean, showGreeting: boolean, simple = false) {
+function previewTheme(id: HolidayId | null, variant: WallpaperVariant, light: boolean, showGreeting: boolean, simple = false, quality: ImageQuality = "compact") {
   if (!id) return
   if (simple) {
     const palette = HOLIDAYS[id]
@@ -60,11 +62,11 @@ function previewTheme(id: HolidayId | null, variant: WallpaperVariant, light: bo
       appearance: light ? "light" as const : "dark" as const,
       gradient: light ? wallpaperGradient(palette.dayBase, palette.dayGlow) : wallpaperGradient(palette.base, palette.glow) }
   }
-  const photo = holidayWallpaper(id, variant === "small", light)
+  const photo = holidayWallpaper(id, variant === "small", light, quality)
   if (!photo) return
   let letters: string | null = null
   if (variant === "wide" && showGreeting) {
-    try { letters = letteringPath(id, light) } catch {}
+    try { letters = letteringPath(id, light, quality === "original") } catch {}
   }
   return {
     photo, holiday: id, showGreeting,
@@ -139,8 +141,9 @@ export function PreviewRow({ data, layer }: { data: PreviewData; layer?: Layer }
   const [variant, setVariant] = useState<WallpaperVariant>("wide")
   const holiday = layer ? data.activeHoliday : null
   const light = !data.settings.alwaysDarkBackground && Device.colorScheme !== "dark"
-  const theme = useMemo(() => previewTheme(holiday, variant, light, data.showGreeting, data.settings.holidaySimple),
-    [holiday, variant, light, data.showGreeting, data.settings.holidaySimple])
+  const quality = widgetImageQuality(data.settings)
+  const theme = useMemo(() => previewTheme(holiday, variant, light, data.showGreeting, data.settings.holidaySimple, quality),
+    [holiday, variant, light, data.showGreeting, data.settings.holidaySimple, quality])
   const maxWidth = variant === "small" ? 180 : 350
   return (
     <VStack spacing={10} frame={{ maxWidth: Infinity }}>

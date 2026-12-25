@@ -1,3 +1,4 @@
+import type { ImageQuality } from "./domain"
 // 只在当前脚本的共享存储内保存每个尺寸的最近两次运行和最近一次异常。
 // 不传入快照、文件路径、组件参数、接口内容或原始异常文本。
 import { scriptKeyNamespace } from "./storage"
@@ -37,6 +38,7 @@ export type RenderRecord = {
   pictures?: Images
   width?: number; height?: number
   modeChanged?: boolean
+  quality?: ImageQuality
   at: number; ms: number; stage: Step; version: string; family: FamilyKey
   resolved?: WidgetAppearance; appearance?: WidgetAppearance; theme?: HolidayId | null; background?: keyof typeof BACKGROUNDS
   selection?: "auto" | "fixed" | "preview" | "off"; next?: number; calendarFailed?: boolean; preparedToday?: boolean

@@ -1,5 +1,5 @@
 import { Script } from "scripting"
-import type { CompanionSettings, Freshness, VehicleSnapshot, WidgetAppearance, WidgetParameter } from "./domain"
+import type { ImageQuality, CompanionSettings, Freshness, VehicleSnapshot, WidgetAppearance, WidgetParameter } from "./domain"
 import { makeDemoSnapshot, makeUnavailableSnapshot } from "./fixtures"
 
 // 稳定 8 位哈希：用于中文/非 ASCII 脚本名生成唯一命名空间（旧逻辑会全部折叠成同一个 key）
@@ -108,6 +108,13 @@ export function loadSettings(): CompanionSettings {
   delete legacy.nonceProvider
   delete legacy.customNonceUrl
   return legacy as unknown as CompanionSettings
+}
+
+// 继承用户选择。较早的系统默认维持轻量图片预算，清晰档可手动启用。
+export function widgetImageQuality(settings: Pick<CompanionSettings, "imageQuality"> = loadSettings()): ImageQuality {
+  const choice = settings.imageQuality
+  if (choice === "compact" || choice === "clear" || choice === "original") return choice
+  return typeof Device !== "undefined" && Number.parseInt(Device.systemVersion, 10) >= 18 ? "clear" : "compact"
 }
 
 // 沿用原有开关，预览中的临时配色不会写入共享设置。

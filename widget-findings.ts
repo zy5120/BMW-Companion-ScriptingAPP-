@@ -1,4 +1,5 @@
 // 仅 App 引用。屏幕与复制的报告共用相同的白名单字段，不导出原始存储对象。
+import { Script } from "scripting"
 import { CURRENT_VERSION } from "./changelog"
 import { holidayLabel, holidayMode, isHolidayId } from "./holiday-themes"
 import { loadSettings, snapshotTimes } from "./storage"
@@ -8,7 +9,7 @@ import type { Fault, Part } from "./widget-diagnostics"
 
 export const symptoms = ["白板 / 白屏", "图片或主题异常", "数据没刷新", "排版异常", "其他"]
 const parts = { background: "背景图", car: "车图", logo: "车标", meter: "进度图", letters: "艺术字" }
-const states = { ok: "已读取", default: "内置", stale: "小图缺失或已失效", oversize: "超出大小限制", decode: "解码失败", read: "读取异常", missing: "缺少文件" }
+const states = { ok: "已读取", default: "内置", stale: "还没生成组件图片", signature: "缺少图片校验记录", changed: "原图或组件图片已变更", oversize: "超出大小限制", decode: "解码失败", read: "读取异常", missing: "缺少文件" }
 const colors = { system: "跟随系统", light: "浅色", dark: "深色" }
 const phases = Object.keys(STAGES) as (keyof typeof STAGES)[]
 const labels: Record<string, string> = {
@@ -64,6 +65,17 @@ export function findings(family: FamilyKey, symptom: string, run?: RenderRecord,
   const status = !run ? "尚无运行记录" : run.result === "placeholder" ? "已提交提示页" :
     run.result === "error" ? "提交失败" : running ? "运行中" : waiting ? "未记录到提交" : STAGES.done
   const summary: Row[] = [["脚本版本", "App " + CURRENT_VERSION + (run ? " · 组件 " + (version ?? "未知") : "")]]
+  // 远程资源由 Scripting 管理。只显示来源是否匹配，不保存或复制实际网址。
+  if (live) {
+    try {
+      const remote = Script.metadata?.remoteResource
+      if (remote?.url) {
+        const repo = "https://github.com/zy5120/BMW-Companion-ScriptingAPP-"
+        const url = remote.url.replace(/\/$/, "").replace(/\.git$/i, "")
+        summary.push(["远程资源", url.toLowerCase() === repo.toLowerCase() ? "项目 GitHub 仓库" : "其他来源"])
+      }
+    } catch {}
+  }
   const sync: Row[] = []
   const details: Row[] = []
   const errors: Row[] = []
@@ -88,6 +100,7 @@ export function findings(family: FamilyKey, symptom: string, run?: RenderRecord,
       : run.selection === "fixed" ? "手动固定" : run.selection === "preview" ? "预览" : "关闭"])
     if (run.theme !== undefined) summary.push(["当时主题", isHolidayId(run.theme) ? holidayLabel(run.theme) : "日常"])
     if (run.data) summary.push(["车况",DATA[run.data]])
+    if (run.quality) details.push(["图片清晰度", run.quality === "original" ? "原画" : run.quality === "clear" ? "清晰" : "轻量"])
     if (run.modeChanged) details.push(["请求期间", "外观设置有变化"])
     if (run.width && run.height) details.push(["显示尺寸", numeric(run.width) + " × " + numeric(run.height) + " pt"])
     if (run.appearance) details.push(["配色", run.background === "lock" ? "系统配色" : colors[run.appearance] + (run.appearance === "system" && run.resolved ? " → " + colors[run.resolved] : "")])
@@ -104,6 +117,7 @@ export function findings(family: FamilyKey, symptom: string, run?: RenderRecord,
         badImage ||= name + " · " + states[image.state]
         errors.push([name,states[image.state]])
       }
+      if (image.fallback === "legacy") partsInfo.push("沿用已有小图")
       if (image.bytes) {
         partsInfo.push(numeric(image.bytes) + " B")
         if (image.state === "ok") bytes += numeric(image.bytes)
@@ -150,6 +164,7 @@ export function findings(family: FamilyKey, symptom: string, run?: RenderRecord,
     if (run.map === "timeout" || run.map === "missing") return result("地图未能载入","请在停车位置页更新组件地图。")
     if (run.faults && Object.keys(run.faults).length) return result("提交前出现过异常", "已提交组件，请查看下方「错误与降级」中的步骤和原因。")
     if (symptom === "数据没刷新" && times.shared && times.shared === run.synced) return result("组件已采用最新共享车况","若桌面仍显示旧时间，请对比「本次组件采用」与实际画面。系统可能稍后重绘。",false)
+    if (symptom === "白板 / 白屏" && run.quality && run.quality !== "compact") return result("已提交，显示结果未知","若仍白屏，可在「自定义外观 → 图片清晰度」选「轻量」后对比。脚本无法确认系统最终画面。",false)
     if (symptom === "白板 / 白屏" && run.theme && run.background !== "simple" && run.background !== "lock") return result("已提交，显示结果未知","若仍白屏，可打开「简洁节日模式」对比。当前记录无法确认系统是否因内存不足中止。",false)
     return result("本次组件运行未捕获错误","已提交给系统，脚本无法确认屏幕最终显示的画面。",false)
   }

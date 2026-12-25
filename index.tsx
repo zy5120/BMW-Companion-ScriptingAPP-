@@ -1265,9 +1265,9 @@ function RootView() {
 
 async function main() {
   try {
-    // 旧版用户首次打开时补好小图再通知组件。日常启动只核对文件信息。
+    // 启动时验证车图能否解码，损坏或缺图时从本机原图重新生成。
     const snapshot = loadSnapshot()
-    if (snapshot.source !== "unavailable" && prepareWidgetImages(snapshot.vin)) {
+    if (snapshot.source !== "unavailable" && prepareWidgetImages(snapshot.vin, true)) {
       try { Widget.reloadAll() } catch {}
     }
     await Navigation.present({ element: <RootView />, modalPresentationStyle: "overFullScreen" })

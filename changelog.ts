@@ -1,5 +1,5 @@
 // 版本号与更新日志（用于「更新展示」sheet 与设置页版本号）
-export const CURRENT_VERSION = "0.6.27"
+export const CURRENT_VERSION = "0.6.28"
 
 export interface VersionNote {
   version: string
@@ -10,6 +10,16 @@ export interface VersionNote {
 // 按新→旧排列，最多保留近 5 条（slice 兜底，超出自动截断；发版时也建议删除最旧条目）。
 // 新增版本时在顶部加一条，并把 CURRENT_VERSION 同步更新。
 export const CHANGELOG: VersionNote[] = [
+  {
+    version: "0.6.28",
+    title: "车图和背景可以自己选清晰度了",
+    notes: [
+      "更新后先打开一次小助手。遇到车图变成蓝色小汽车的情况，会从本机保存的图片重新生成组件车图，不用重新选照片。",
+      "点首页右上角的调色盘，在「图片清晰度」里选「轻量」「清晰」或「原画」。车图、车标和背景会一起调整。iOS 17 默认用轻量，iOS 18 及以上默认用清晰。",
+      "想看高清车图和节日插画，可以试试「原画」。这一档占用内存较多，如果桌面出现白屏，切回「轻量」就好。",
+      "如果还是看不到车图，到「设置 → 小组件问题反馈」点「重新提交到桌面」，会先检查本地图片，再让桌面刷新。",
+    ],
+  },
   {
     version: "0.6.27",
     title: "优化节日主题、桌面刷新和问题反馈",

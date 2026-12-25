@@ -372,7 +372,7 @@ export function StatusBoard({ style, snapshot, car, carContent, logo, logoConten
   // 节日只决定字形，平日固定主题也保留两行普通字。
   const decorate = holiday && showGreeting && safety.safe
   const prepared = holiday && decorate && style.renderer === "prepared"
-    ? preparedLettering(holiday, style.appearance, style.probe) : null
+    ? preparedLettering(holiday, style.appearance, style.probe, settings.imageQuality === "original") : null
   const lettering = holiday && decorate && style.renderer === "standard" && themedLetters ? themedLetters(holiday) : null
   const compact = !!holiday && height != null && height < 135
   const tight = !!holiday && height != null && height < 149

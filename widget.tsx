@@ -1,3 +1,4 @@
+import type { ImageQuality } from "./domain"
 import {
   type Color,
   type DynamicImageSource,
@@ -27,6 +28,7 @@ import { isLockScreenFamily, LockScreenWidget } from "./lock-screen"
 import { refreshConnectedSnapshot, isLoginRequired } from "./refresh"
 import { loadAdaptiveWidgetMap, WidgetMapView, type WidgetMap } from "./map-snapshot"
 import {
+  widgetImageQuality,
   loadRuntimeMode,
   loadSettings,
   loadWidgetSnapshot, latestWidgetSnapshot,
@@ -51,18 +53,18 @@ function adaptive<T>(light: T, dark: T): T | DynamicImageSource<T> {
   return APPEARANCE === "system" ? { light, dark } : APPEARANCE === "dark" ? dark : light
 }
 
-function themedWallpaper(id: HolidayId, small: boolean): string | DynamicImageSource<string> | null {
-  if (APPEARANCE !== "system") return holidayWallpaperPath(id, small, APPEARANCE === "light")
-  const light = holidayWallpaperPath(id, small, true)
-  const dark = holidayWallpaperPath(id, small, false)
+function themedWallpaper(id: HolidayId, small: boolean, quality: ImageQuality): string | DynamicImageSource<string> | null {
+  if (APPEARANCE !== "system") return holidayWallpaperPath(id, small, APPEARANCE === "light", quality)
+  const light = holidayWallpaperPath(id, small, true, quality)
+  const dark = holidayWallpaperPath(id, small, false, quality)
   // 任一张缺失，使用同样支持深浅切换的渐变，避免文字与背景同色。
   return light && dark ? { light, dark } : null
 }
 
 // 透明 PNG 保留 A、O、D 的字腔。与壁纸同样交给系统切换深浅色，缺图时使用原生文字。
-function themedLetters(id: HolidayId): string | DynamicImageSource<string> | null {
+function themedLetters(id: HolidayId, quality: ImageQuality): string | DynamicImageSource<string> | null {
   try {
-    const load = (light: boolean) => letteringPath(id, light)
+    const load = (light: boolean) => letteringPath(id, light, quality === "original")
     if (APPEARANCE !== "system") return load(APPEARANCE === "light")
     const light = load(true)
     const dark = load(false)
@@ -278,6 +280,7 @@ async function main() {
     }
     // 车况请求期间可能已切换固定主题、深浅色或隐私选项。使用等待后的设置。
     const settings = loadSettings()
+    const quality = widgetImageQuality(settings)
     const previousMode = allowTheme ? holidayMode(priorSettings, parameter.holidayPreview) : null
     APPEARANCE = parameter.appearancePreview === "light" || parameter.appearancePreview === "dark"
       ? parameter.appearancePreview : widgetAppearance(settings)
@@ -287,7 +290,8 @@ async function main() {
     const selection = parameter.holidayPreview ? "preview" : automatic ? "auto" : mode ? "fixed" : "off"
     report?.mark("theme", { selection, appearance: APPEARANCE, interval: settings.refreshIntervalMinutes ?? 30,
       modeChanged: mode !== previousMode || widgetAppearance(priorSettings) !== widgetAppearance(settings) ||
-        priorSettings.holidaySimple !== settings.holidaySimple,
+        priorSettings.holidaySimple !== settings.holidaySimple || widgetImageQuality(priorSettings) !== quality,
+      ...(!lockScreen ? { quality } : {}),
     })
     // 联网更新假期表留给 App。自动只做一次本地选择，之后与手动共用同一条绘制路径。
     // 假期表有问题时仍提交日常车况，不让辅助功能挡住整个组件。
@@ -363,15 +367,15 @@ async function main() {
       : resolveWallpaperKind(settings)
     const small = family === "systemSmall"
     const renderer = HOLIDAY ? holidayRenderer(settings.holidaySimple) : "standard"
-    // iOS 17 本次只准备一种外观，避免同一条时间线同时携带深、浅两份图片。
+    // iOS 17 和原画档本次只准备一种外观，避免同一条时间线同时携带深、浅两份图片。
     // 保留用户设置，下一次运行按当时的系统外观重新选择。
-    if (renderer === "prepared" && APPEARANCE === "system") {
+    if ((renderer === "prepared" || (HOLIDAY && quality === "original")) && APPEARANCE === "system") {
       APPEARANCE = Device.colorScheme === "dark" ? "dark" : "light"
     }
-    const prepared = HOLIDAY && renderer === "prepared" ? preparedBackground(HOLIDAY, small, APPEARANCE, report?.probe) : null
+    const prepared = HOLIDAY && renderer === "prepared" ? preparedBackground(HOLIDAY, small, APPEARANCE, report?.probe, quality) : null
     const wallpaper = HOLIDAY
-      ? renderer === "standard" ? themedWallpaper(HOLIDAY, small) : null
-      : wallpaperKind === "photo" ? widgetWallpaperPath(small ? "small" : "wide", report?.probe) : null
+      ? renderer === "standard" ? themedWallpaper(HOLIDAY, small, quality) : null
+      : wallpaperKind === "photo" ? widgetWallpaperPath(small ? "small" : "wide", report?.probe, quality) : null
     const dim = HOLIDAY ? 0 : Math.min(0.85, Math.max(0, settings.wallpaperDim ?? 0.35))
     const gradient = HOLIDAY && !wallpaper
       ? adaptive(
@@ -383,7 +387,7 @@ async function main() {
     const large = family === "systemLarge" || family === "systemExtraLarge"
     const needsMap = large && !privacy && !!snapshot.location
     report?.mark(needsMap ? "map" : "images", {
-      ...(renderer === "prepared" ? { resolved: APPEARANCE } : {}),
+      ...(HOLIDAY && APPEARANCE !== "system" ? { resolved: APPEARANCE } : {}),
       background: systemDrawnBackground ? "system" : HOLIDAY ? renderer === "simple" ? "simple" :
         prepared ? "prepared" : wallpaper ? "holiday" : "fallback"
         : wallpaperKind === "photo" && !wallpaper ? "fallback" : wallpaperKind,
@@ -404,9 +408,9 @@ async function main() {
       map: privacy ? "hidden" : !snapshot.location ? "none" : mapTimeout ? "timeout" : mapImage?.kind ?? "missing",
     })
     const available = snapshot.source !== "unavailable"
-    const car = available ? loadWidgetCar(snapshot.vin, report?.probe) : null
+    const car = available ? loadWidgetCar(snapshot.vin, report?.probe, quality) : null
     // 显式传 null 让 BrandLogo 使用原生图形，避免回读 App 高清成品。
-    const logo = available ? loadWidgetLogo(snapshot.vin, report?.probe) : null
+    const logo = available ? loadWidgetLogo(snapshot.vin, report?.probe, quality) : null
     report?.mark("layout", { car: !!car, logo: !!logo })
 
     // 中/大号共用同一块信息区高度：按组件宽度推算中号的可用高度（约 0.4675 × 宽 - 上下内边距）
@@ -425,7 +429,7 @@ async function main() {
       holiday: HOLIDAY,
       showGreeting: SHOW_GREETING,
       failed: WIDGET_REFRESH_FAILED,
-      themedLetters,
+      themedLetters: id => themedLetters(id, quality),
       widgetURL: container ? undefined : url,
       widgetBackground: wallpaper || container ? undefined : gradient ?? adaptive(CARD_BG.light, CARD_BG.dark),
     })

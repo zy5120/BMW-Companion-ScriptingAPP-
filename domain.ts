@@ -110,6 +110,7 @@ export interface VehicleSnapshot {
 // 自定义壁纸：无 / 相册图片 / 双色上下渐变
 export type WallpaperKind = "none" | "photo" | "color"
 
+export type ImageQuality = "compact" | "clear" | "original"
 export type WidgetAppearance = "system" | "light" | "dark"
 
 export interface CompanionSettings {
@@ -135,6 +136,7 @@ export interface CompanionSettings {
   holidayThemesEnabled?: boolean
   holidayThemesAutomatic?: boolean
   holidaySimple?: boolean
+  imageQuality?: ImageQuality
   fixedHolidayTheme?: HolidayId
   // 手动能源类型覆盖（按 VIN 兑底，key 为 VIN；自动识别失败/有误时用户可手动指定）
   energyTypeOverrides?: Record<string, "fuel" | "electric" | "hybrid">

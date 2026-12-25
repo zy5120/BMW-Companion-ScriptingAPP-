@@ -18,7 +18,6 @@ function path(d: string, fill = "", dx = 0) {
   return '<path fill-rule="evenodd"' + (fill ? ' fill="' + fill + '"' : '') +
     (dx ? ' transform="translate(' + dx + ' 0)"' : '') + ' d="' + d + '"/>'
 }
-const glyphs = path(ALL) + path(G) + path(O, "", 18.3) + path(O, "", 37) + path(D)
 
 // 同一组节日场景共享字形。情人节保留独立的玫瑰色和心形细节。
 function letterStyle(id: HolidayId) {
@@ -101,6 +100,7 @@ function trim(id: LetterStyle, light: boolean, highlight: string) {
 }
 
 export function letteringSVG(id: HolidayId, light: boolean): string {
+  const glyphs = path(ALL) + path(G) + path(O, "", 18.3) + path(O, "", 37) + path(D)
   const style = letterStyle(id)
   const [ink, depth, highlight] = inks[style][light ? 0 : 1]
   const outline = light ? "#fffaf1" : depth
@@ -111,9 +111,13 @@ export function letteringSVG(id: HolidayId, light: boolean): string {
 }
 
 // 保留原先的透明镂空字形，只在实际需要时读取。
-export function letteringPath(id: HolidayId, light: boolean): string | null {
+export function letteringPath(id: HolidayId, light: boolean, original = false): string | null {
   try {
     const path = `${Script.directory}/theme-art/${letterStyle(id)}-${light ? "light" : "dark"}-letters.png`
+    if (original) {
+      const full = path.replace("/theme-art/", "/theme-art/original/")
+      if (FileManager.existsSync(full)) return full
+    }
     return FileManager.existsSync(path) ? path : null
   } catch { return null }
 }

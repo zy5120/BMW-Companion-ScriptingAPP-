@@ -1,5 +1,6 @@
 // 只在 App 内调用。Storage.set 在后台持久化，写完后稍候再通知扩展。
 // 重新提交已有快照不请求车辆接口，也不改变上次成功同步的时间。
+import { prepareWidgetImages } from "./widget-images"
 import { Widget } from "scripting"
 import type { VehicleSnapshot } from "./domain"
 import { classifyError, type Fault } from "./widget-diagnostics"
@@ -56,5 +57,6 @@ export async function resubmitWidget() {
     }
     if (!matches(current, shared)) saveConnectedSnapshot(current)
   }
+  if (current.source !== "unavailable") prepareWidgetImages(current.vin, true)
   await reloadAfterSync(current, "retry")
 }

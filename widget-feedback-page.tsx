@@ -109,7 +109,7 @@ export function WidgetFeedbackPage() {
           </VStack>
         </Section>
       ))}
-      {family !== "preview" ? <Section footer={<Text font="caption">仅重新提交已有车况，不改变上次成功同步的时间。建议先复制诊断报告。</Text>}>
+      {family !== "preview" ? <Section footer={<Text font="caption">会检查并补齐本地小图，再重新提交已有车况，保留上次成功同步的时间。建议先复制诊断报告。</Text>}>
         <Button title="重新提交到桌面" systemImage="arrow.triangle.2.circlepath" action={submit} />
       </Section> : null}
     </List>
