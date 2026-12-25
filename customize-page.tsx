@@ -51,6 +51,8 @@ import { cachedOfficialImage } from "./official-image"
 import { notifyCarImageChanged } from "./appearance-events"
 import type { CompanionSettings, WallpaperKind } from "./domain"
 import { fixedGreeting, getHoliday } from "./holiday-calendar"
+import { requestReload, traceFailure } from "./widget-sync"
+import { prepareToday } from "./holiday-window"
 import { savedSchedules } from "./holiday-sync"
 import { DEFAULT_FIXED_THEME, HOLIDAYS, HOLIDAY_IDS, holidayLabel, holidayMode, isHolidayId } from "./holiday-themes"
 
@@ -63,15 +65,17 @@ function savedCarSource(image: UIImage | null, url: string): CarSource {
 }
 
 type AppearanceSettings = Pick<CompanionSettings,
-  "alwaysDarkBackground" | "holidayThemesEnabled" | "holidayThemesAutomatic" | "fixedHolidayTheme">
+  "alwaysDarkBackground" | "holidayThemesEnabled" | "holidayThemesAutomatic" | "fixedHolidayTheme" | "holidaySimple">
 
 // 首页调色盘和设置指向同一页。只写入本次改动，返回时重新读取共享设置。
-function useWidgetAppearanceSettings(initial: AppearanceSettings) {
+function useWidgetAppearanceSettings(initial: AppearanceSettings, notify: () => void) {
   const [appearance, setAppearance] = useState<AppearanceSettings>(initial)
   const syncAppearance = () => setAppearance(loadSettings())
   const persist = (patch: Partial<AppearanceSettings>) => {
-    setAppearance(saveSettings({ ...loadSettings(), ...patch }))
-    Widget.reloadAll()
+    const saved = saveSettings({ ...loadSettings(), ...patch })
+    if (holidayMode(saved) === "auto") prepareToday()
+    setAppearance(saved)
+    notify()
   }
   const setAutomatic = (value: boolean) => {
     const patch: Partial<AppearanceSettings> = { holidayThemesAutomatic: value }
@@ -94,14 +98,14 @@ export function CustomizePage() {
     if (pendingReload.current == null) return
     clearTimeout(pendingReload.current)
     pendingReload.current = null
-    Widget.reloadAll()
+    try { requestReload("appearance") } catch (error) { traceFailure("appearance", error) }
   }
   const scheduleReload = () => {
     if (pendingReload.current != null) clearTimeout(pendingReload.current)
     pendingReload.current = setTimeout(flushReload, 550)
   }
 
-  const { appearance, persist, setAutomatic, syncAppearance } = useWidgetAppearanceSettings(settings0)
+  const { appearance, persist, setAutomatic, syncAppearance } = useWidgetAppearanceSettings(settings0, scheduleReload)
   const theme = holidayMode(appearance)
   const themeHint = theme === null
     ? "当前使用日常外观。开启后可按日期自动切换，也可以固定一套主题。"
@@ -355,7 +359,7 @@ export function CustomizePage() {
     >
       <Section
         header={<Text font="headline">组件外观</Text>}
-        footer={<Text font="caption">{themeHint}深色开关只影响桌面组件及其地图。锁屏颜色跟随系统，App 地图跟随页面。</Text>}
+        footer={<Text font="caption">{themeHint}{theme !== null ? "遇到白屏时可打开简洁节日模式，保留配色和祝福语，省去插画和装饰。" : ""}深色开关只影响桌面组件及其地图。锁屏颜色跟随系统，App 地图跟随页面。</Text>}
       >
         <Toggle title="启用节假日主题" value={theme !== null}
           onChanged={(value: boolean) => persist({ holidayThemesEnabled: value })} />
@@ -369,6 +373,10 @@ export function CustomizePage() {
               <Text key={id} tag={id}>{holidayLabel(id)}</Text>
             ))}
           </Picker>
+        ) : null}
+        {theme !== null ? (
+          <Toggle title="简洁节日模式" value={appearance.holidaySimple === true}
+            onChanged={(value: boolean) => persist({ holidaySimple: value })} />
         ) : null}
         <Toggle title="浅色模式下也显示深色背景" value={appearance.alwaysDarkBackground === true}
           onChanged={(value: boolean) => persist({ alwaysDarkBackground: value })} />

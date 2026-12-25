@@ -205,7 +205,7 @@ export function themePlan(year: number, schedules?: Schedules): ThemeRun[] {
   return result
 }
 
-function nextWindow(date: Date, schedules?: Schedules) {
+export function nextWindow(date: Date, schedules?: Schedules) {
   if (!Number.isFinite(date.getTime())) return null
   const year = date.getFullYear()
   const today = civilDay(year, date.getMonth()+1, date.getDate())

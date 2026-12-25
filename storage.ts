@@ -132,24 +132,67 @@ export function setRuntimeMode(mode: RuntimeMode): void {
   Storage.set(RUNTIME_MODE_KEY, mode, SHARED)
 }
 
-export function loadConnectedSnapshot(): VehicleSnapshot | null {
-  // 插件私有存储（per-script）：数据只属于本插件。注意：桌面组件可能读不到
-  // 主 App 写入的私有数据（组件扩展与主 App 存储隔离），若组件失效需改回共享池。
-  const value = Storage.get<VehicleSnapshot>(NETWORK_SNAPSHOT_KEY)
+function networkSnapshot(shared: boolean): VehicleSnapshot | null {
+  const value = shared ? Storage.get<VehicleSnapshot>(WIDGET_SNAPSHOT_KEY, SHARED)
+    : Storage.get<VehicleSnapshot>(NETWORK_SNAPSHOT_KEY)
   return isValidSnapshot(value) && value.source === "network" ? value : null
+}
+
+function sameVehicle(a: VehicleSnapshot, b: VehicleSnapshot): boolean {
+  if (a.vin || b.vin) return !!a.vin && a.vin.toUpperCase() === b.vin?.toUpperCase()
+  return a.localVehicleId === b.localVehicleId
+}
+
+function newerForVehicle(base: VehicleSnapshot, candidate: VehicleSnapshot | null) {
+  if (!candidate || !sameVehicle(base, candidate)) return base
+  const a = Date.parse(base.fetchedAt), b = Date.parse(candidate.fetchedAt)
+  return b <= Date.now() && (a > Date.now() || b > a) ? candidate : base
+}
+
+// App 的私有快照和组件共享快照可能由两次不同的刷新产生。只比较同一辆车。
+export function loadConnectedSnapshot(): VehicleSnapshot | null {
+  const local = networkSnapshot(false)
+  const shared = networkSnapshot(true)
+  if (!local) return shared
+  return newerForVehicle(local, shared)
+}
+
+export function snapshotTimes() {
+  if (loadRuntimeMode() !== "connected") return {}
+  const local = networkSnapshot(false)
+  const shared = networkSnapshot(true)
+  return {
+    app: local ? Date.parse(local.fetchedAt) : undefined,
+    shared: shared && (!local || sameVehicle(local, shared)) ? Date.parse(shared.fetchedAt) : undefined,
+  }
+}
+
+// 车况、日历或地图等待期间，App 可能刚好完成一次下拉刷新。
+export function latestWidgetSnapshot(snapshot: VehicleSnapshot): VehicleSnapshot {
+  if (snapshot.source === "unavailable" && loadRuntimeMode() === "connected") {
+    const shared = networkSnapshot(true)
+    const selected = loadSettings().selectedVin
+    if (shared && (!selected || shared.vin?.toUpperCase() === selected.toUpperCase())) {
+      return applyCustomIdentity(applyEnergyOverride(shared))
+    }
+  }
+  if (snapshot.source !== "network") return snapshot
+  const current = newerForVehicle(snapshot, networkSnapshot(true))
+  return current === snapshot ? snapshot : applyCustomIdentity(applyEnergyOverride(current))
 }
 
 export function saveConnectedSnapshot(snapshot: VehicleSnapshot): VehicleSnapshot {
   if (!isValidSnapshot(snapshot) || snapshot.source !== "network") {
     throw new Error("CONNECTED_SNAPSHOT_INVALID")
   }
-  Storage.set(NETWORK_SNAPSHOT_KEY, snapshot)
-  const widgetProjection: VehicleSnapshot = {
-    ...snapshot,
-    identity: { ...snapshot.identity, plateMasked: snapshot.identity.plateMasked },
-  }
-  Storage.set(WIDGET_SNAPSHOT_KEY, widgetProjection, SHARED)
-  return snapshot
+  // 组件只更新共享域。慢请求完成时，不把同一辆车较新的车况覆盖掉。
+  const widget = Script.env === "widget"
+  const local = widget ? snapshot : newerForVehicle(snapshot, networkSnapshot(false))
+  if (!widget && Storage.set(NETWORK_SNAPSHOT_KEY, local) === false) throw new Error("LOCAL_SNAPSHOT_WRITE_FAILED")
+  const current = newerForVehicle(local, networkSnapshot(true))
+  if (current !== local) return current
+  if (Storage.set(WIDGET_SNAPSHOT_KEY, local, SHARED) === false) throw new Error("WIDGET_SNAPSHOT_WRITE_FAILED")
+  return local
 }
 
 // 兑底：应用用户手动指定的能源类型覆盖（按 VIN）。自动识别失败/有误时使用。
@@ -203,15 +246,19 @@ export function applyCustomIdentity(snapshot: VehicleSnapshot): VehicleSnapshot 
 
 export function loadWidgetSnapshot(): VehicleSnapshot {
   if (loadRuntimeMode() === "connected") {
-    const projected = Storage.get<VehicleSnapshot>(WIDGET_SNAPSHOT_KEY, SHARED)
-    if (isValidSnapshot(projected) && projected.source === "network") {
+    const projected = networkSnapshot(true)
+    if (projected) {
       return applyCustomIdentity(applyEnergyOverride(projected))
     }
     // 连接模式但没有有效缓存：不得把演示车辆数据当成真实车况
     return applyCustomIdentity(makeUnavailableSnapshot())
   }
+  // 两个进程只共享演示时间，避免每次重绘都凭空产生一次“刚刚更新”。
+  const time = Storage.get<number>(SNAPSHOT_KEY + ".time", SHARED)
   const demo = Storage.get<VehicleSnapshot>(SNAPSHOT_KEY)
-  return applyCustomIdentity(applyEnergyOverride(isValidSnapshot(demo) ? demo : makeDemoSnapshot()))
+  const fixture = time && Number.isFinite(time) && time > 0 && time <= Date.now()
+    ? makeDemoSnapshot(new Date(time)) : isValidSnapshot(demo) ? demo : makeDemoSnapshot()
+  return applyCustomIdentity(applyEnergyOverride(fixture))
 }
 
 export function loadSnapshot(): VehicleSnapshot {
@@ -225,6 +272,7 @@ export function loadSnapshot(): VehicleSnapshot {
   if (!isValidSnapshot(value)) {
     const seeded = makeDemoSnapshot()
     Storage.set(SNAPSHOT_KEY, seeded)
+    Storage.set(SNAPSHOT_KEY + ".time", Date.parse(seeded.fetchedAt), SHARED)
     return applyCustomIdentity(applyEnergyOverride(seeded))
   }
   return applyCustomIdentity(applyEnergyOverride(value))
@@ -240,12 +288,14 @@ export function refreshDemoSnapshot(): VehicleSnapshot {
     source: "fixture",
   }
   Storage.set(SNAPSHOT_KEY, next)
+  Storage.set(SNAPSHOT_KEY + ".time", Date.parse(next.fetchedAt), SHARED)
   return next
 }
 
 export function resetDemoSnapshot(): VehicleSnapshot {
   const next = makeDemoSnapshot()
   Storage.set(SNAPSHOT_KEY, next)
+  Storage.set(SNAPSHOT_KEY + ".time", Date.parse(next.fetchedAt), SHARED)
   return next
 }
 

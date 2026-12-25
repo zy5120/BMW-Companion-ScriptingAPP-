@@ -30,10 +30,12 @@ import {
   useObservable,
   useState,
 } from "scripting"
+import { reloadAfterSync, traceFailure } from "./widget-sync"
 import { WidgetFeedbackPage } from "./widget-feedback-page"
 import { ConnectionPage } from "./connection-page"
 import { CustomizePage } from "./customize-page"
 import { onCarImageChanged } from "./appearance-events"
+import { prepareToday } from "./holiday-window"
 import { syncSchedules } from "./holiday-sync"
 import { holidayMode } from "./holiday-themes"
 import { checkOfficialCarImage, loadCachedCarImage } from "./bmw-client"
@@ -89,6 +91,10 @@ function describeRefreshFailure(error: unknown): { text: string; needsLogin: boo
   if (code === "VEHICLE_NOT_FOUND") {
     return { text: "未找到当前选择的车辆，请到「设置 → 连接与会话管理」重新选择车辆。", needsLogin: false }
   }
+  if (code === "WIDGET_SNAPSHOT_WRITE_FAILED" || code === "WIDGET_RELOAD_FAILED") {
+    return { text: "车况已获取，未能同步到小组件。请到「设置 → 小组件问题反馈」重新提交。", needsLogin: false }
+  }
+  if (code === "LOCAL_SNAPSHOT_WRITE_FAILED") return { text: "未能保存车况，请检查可用存储空间。", needsLogin: false }
   const serverMessage = (error as { serverMessage?: unknown } | null)?.serverMessage
   if (typeof serverMessage === "string" && serverMessage) {
     return { text: serverMessage, needsLogin: false }
@@ -398,6 +404,13 @@ function VehicleHeader({ snapshot, refreshing = false, refreshResult = null }: {
   const revision = useCarImageRevision(snapshot.vin)
   // 刷新时间：按 App 习惯展示（刚刚更新 / N 分钟前更新 / N 小时前更新 / 日期时间），基于最近一次刷新时间 fetchedAt
   const fetchedMs = Date.parse(snapshot.fetchedAt)
+  const [minuteTick, tick] = useState(0)
+  useEffect(() => {
+    if (!Number.isFinite(fetchedMs)) return
+    const wait = 60_000 - Math.max(0, Date.now() - fetchedMs) % 60_000
+    const timer = setTimeout(() => tick(t => t + 1), wait)
+    return () => clearTimeout(timer)
+  }, [fetchedMs, minuteTick])
   const fetchedAgeMinutes = Number.isFinite(fetchedMs) ? Math.max(0, (Date.now() - fetchedMs) / 60000) : Number.POSITIVE_INFINITY
   const refreshFresh = fetchedAgeMinutes <= (loadSettings().freshnessMinutes ?? 15)
   let pillIcon: string
@@ -409,10 +422,6 @@ function VehicleHeader({ snapshot, refreshing = false, refreshResult = null }: {
     pillTitle = "正在获取车况"
     pillColor = "#30D158"
     pillSpinning = true
-  } else if (refreshResult === "success") {
-    pillIcon = "checkmark.circle.fill"
-    pillTitle = "已更新"
-    pillColor = "#30D158"
   } else if (refreshResult === "failure") {
     pillIcon = "exclamationmark.triangle.fill"
     pillTitle = "刷新失败"
@@ -465,10 +474,11 @@ function StatusDetailsPage({ showClose = false }: { showClose?: boolean }) {
     try {
       const next = await refreshConnectedSnapshot()
       prepareWidgetImages(next.vin)
-      setSnapshot(next)
+      await reloadAfterSync(next, "status")
+      setSnapshot(loadSnapshot())
       setRefreshFailure(null)
-      Widget.reloadAll()
     } catch (error) {
+      traceFailure("status", error)
       setRefreshFailure(describeRefreshFailure(error))
     } finally {
       setRefreshing(false)
@@ -983,12 +993,13 @@ function DashboardPage() {
     setRefreshResult(expired ? "failure" : null)
   }
 
-  const refresh = async () => {
+  const refresh = async (action: "automatic" | "manual" = "manual") => {
     if (refreshing) return
     const session = loadSession()
     if (!session || isLoginRequired()) {
       // 连接模式（曾登录）但会话丢失：提示重新登录，不冒充刷新成功；仅演示模式才刷新演示数据
       if (loadRuntimeMode() === "connected") {
+        traceFailure(action, session ? "SESSION_EXPIRED" : "SESSION_MISSING")
         setRefreshResult("failure")
         setRefreshFailure({ text: "登录已过期，请重新登录后再刷新。", needsLogin: true })
         return
@@ -996,18 +1007,23 @@ function DashboardPage() {
       const next = refreshDemoSnapshot()
       setSnapshot(next)
       setRefreshResult("success")
-      Widget.reloadAll()
+      try { await reloadAfterSync(next, "demo") } catch (error) {
+        traceFailure("demo", error)
+        setRefreshResult("failure")
+        setRefreshFailure(describeRefreshFailure(error))
+      }
       return
     }
     setRefreshing(true)
     try {
       const next = await refreshConnectedSnapshot()
       prepareWidgetImages(next.vin)
-      setSnapshot(next)
+      await reloadAfterSync(next, action)
+      setSnapshot(loadSnapshot())
       setRefreshResult("success")
       setRefreshFailure(null)
-      Widget.reloadAll()
     } catch (error) {
+      traceFailure(action, error)
       setRefreshResult("failure")
       setRefreshFailure(describeRefreshFailure(error))
     } finally {
@@ -1022,14 +1038,17 @@ function DashboardPage() {
       onAppear={() => {
         reloadFromStorage()
         const settings = loadSettings()
-        if (holidayMode(settings) === "auto" && !settings.privacyMode) {
-          void syncSchedules(new Date()).then(changed => { if (changed) Widget.reloadAll() }).catch(() => {})
+        if (holidayMode(settings) === "auto") {
+          prepareToday()
+          if (!settings.privacyMode) void syncSchedules(new Date()).then(changed => {
+            if (changed) { prepareToday(); Widget.reloadAll() }
+          }).catch(() => {})
         }
         // 每次打开首页自动刷新车况（5 分钟内数据较新则跳过，避免频繁请求）
         const snapshot = loadSnapshot()
         const cachedAt = Date.parse(snapshot.cachedAt)
         if (!Number.isFinite(cachedAt) || Date.now() - cachedAt >= AUTO_REFRESH_COOLDOWN_MS) {
-          void refresh()
+          void refresh("automatic")
         }
       }}
       toolbar={{
@@ -1052,7 +1071,7 @@ function DashboardPage() {
           </NavigationLink>,
         ],
       }}
-      refreshable={refresh}
+      refreshable={() => refresh("manual")}
     >
       <VStack alignment="leading" spacing={16} padding={{ horizontal: 16, top: 10, bottom: 28 }}>
         <VehicleHeader snapshot={snapshot} refreshing={refreshing} refreshResult={refreshResult} />

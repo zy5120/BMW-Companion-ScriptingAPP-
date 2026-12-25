@@ -18,7 +18,7 @@ export function formatUpdatedTime(iso?: string, now = Date.now()): string {
   if (!iso) return "更新时间未知"
   const timestamp = Date.parse(iso)
   if (!Number.isFinite(timestamp)) return "更新时间未知"
-  const minutes = Math.max(0, Math.round((now - timestamp) / 60000))
+  const minutes = Math.max(0, Math.floor((now - timestamp) / 60000))
   if (minutes < 1) return "刚刚更新"
   if (minutes < 60) return `${minutes} 分钟前更新`
   const hours = Math.round(minutes / 60)

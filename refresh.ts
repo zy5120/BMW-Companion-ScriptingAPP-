@@ -81,9 +81,14 @@ export async function withConnectedSession<T>(read: (session: BMWSessionSecrets)
 }
 
 async function persistSnapshot(session: BMWSessionSecrets): Promise<VehicleSnapshot> {
-  const next = await fetchFirstVehicleSnapshot(session, loadSettings().selectedVin || undefined)
-  saveConnectedSnapshot(next)
-  setRuntimeMode("connected")
+  const selected = loadSettings().selectedVin
+  const mode = loadRuntimeMode()
+  const fetched = await fetchFirstVehicleSnapshot(session, selected || undefined)
+  // 等待接口时可能已退出、重新登录或切车。不能用过期响应覆盖当前选车。
+  if (loadRuntimeMode() !== mode || loadSession()?.gcid !== session.gcid ||
+      loadSettings().selectedVin !== selected) throw new Error("SELECTION_CHANGED")
+  const next = saveConnectedSnapshot(fetched)
+  if (mode !== "connected") setRuntimeMode("connected")
   // App 后台预热。组件由大号视图按自身隐私选项加载并等待地图，小号、中号不请求地图。
   const displayed = applyCustomIdentity(next)
   if (Script.env !== "widget" && next.location && !loadSettings().privacyMode) {

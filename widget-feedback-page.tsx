@@ -1,28 +1,18 @@
 import { Button, HStack, Image, List, Picker, Section, Spacer, Text, VStack, useState } from "scripting"
-import { CURRENT_VERSION } from "./changelog"
-import { holidayLabel, holidayMode, isHolidayId } from "./holiday-themes"
-import { loadSettings, widgetAppearance } from "./storage"
-import { BACKGROUNDS, DATA, FAMILY_NAMES, MAPS, STAGES, readReport, type FamilyKey } from "./widget-report"
+import { findings, symptoms } from "./widget-findings"
+import { resubmitWidget, traceFailure } from "./widget-sync"
+import { FAMILY_NAMES, readReport, type FamilyKey } from "./widget-report"
 
 const families = Object.keys(FAMILY_NAMES) as FamilyKey[]
-const symptoms = ["白板 / 白屏", "图片或主题异常", "数据没刷新", "排版异常", "其他"]
-const colors = { system: "跟随系统", light: "浅色", dark: "深色" }
 
 function mostRecent(): FamilyKey {
   let id: FamilyKey = "systemMedium", at = 0
   for (const family of families) {
+    if (family === "preview") continue
     const recent = readReport(family).latest
     if (recent && recent.at > at) { at = recent.at; id = family }
   }
-  return id
-}
-
-function time(value?: number) {
-  if (!value || !Number.isFinite(value)) return "—"
-  const d = new Date(value)
-  const pad = (n: number) => String(n).padStart(2, "0")
-  return pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " +
-    pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds())
+  return at || !readReport("preview").latest ? id : "preview"
 }
 
 function Line({ label, value }: { label: string; value: string }) {
@@ -30,7 +20,7 @@ function Line({ label, value }: { label: string; value: string }) {
     <HStack spacing={6}>
       <Text font={13} foregroundStyle="secondaryLabel">{label}</Text>
       <Spacer minLength={0} />
-      <Text font={14} lineLimit={1} minScaleFactor={0.72}>{value}</Text>
+      <Text font={14} lineLimit={2} minScaleFactor={0.75} textSelection>{value}</Text>
     </HStack>
   )
 }
@@ -38,74 +28,90 @@ function Line({ label, value }: { label: string; value: string }) {
 export function WidgetFeedbackPage() {
   const [family, selectFamily] = useState<FamilyKey>(mostRecent)
   const [symptom, selectSymptom] = useState(symptoms[0])
-  const [previous, selectPrevious] = useState(false)
+  const [message, setMessage] = useState("")
+  const [selected, select] = useState<"latest" | "previous" | "issue">("latest")
   const [report, setReport] = useState(() => readReport(family))
   const reload = (id: FamilyKey) => {
+    setMessage("")
     selectFamily(id)
-    selectPrevious(false)
+    select("latest")
     setReport(readReport(id))
   }
-  const showIssue = !!report.issue && report.issue.at !== report.latest?.at
-  const alternate = showIssue ? report.issue : report.previous
-  const alternateLabel = showIssue ? "上次异常" : "上一次"
-  const run = previous && alternate ? alternate : report.latest
-  const waiting = !!run && !run.result && run.stage !== "done"
-  const status = !run ? "尚无运行记录" : run.result === "placeholder" ? "已提交提示页" :
-    run.result === "error" ? "提交失败" : !waiting ? STAGES.done :
-    Date.now() - run.at < 10000 ? "运行中" : "未记录到提交"
-  const settings = loadSettings()
-  const configured = holidayMode(settings)
-  const mode = configured === "auto" ? "自动换装" : configured ? holidayLabel(configured) : "日常"
-  const theme = run?.theme === undefined ? undefined : isHolidayId(run.theme) ? holidayLabel(run.theme) : "日常"
-  const skin = run?.appearance ?? widgetAppearance(settings)
-  const familyName = run && family === "preview" ? FAMILY_NAMES[run.family] + "预览" : FAMILY_NAMES[family]
-  const version = run && /^\d+\.\d+\.\d+$/.test(run.version) ? run.version : CURRENT_VERSION
-  const os = (Device.isiPad ? "iPadOS " : "iOS ") + (Device.systemVersion || "—")
-  const onLockScreen = (run?.family ?? family).startsWith("accessory")
+  const previous = report.previous && report.previous.at !== report.latest?.at
+  const issue = report.issue && report.issue.at !== report.latest?.at
+  const captions = { latest: "最近一次", previous: "上一次", issue: "上次异常" }
+  const change = (id: typeof selected) => { select(id); setMessage("") }
+  const info = findings(family, symptom, report[selected], selected !== "latest")
+  const copy = async () => {
+    // 只复制下方能看到的脱敏字段。附带相邻记录方便对照刷新前后的差异。
+    const sections = ["BMW MINI 小助手 · " + symptom, captions[selected] + "\n" + info.text]
+    for (const id of ["latest","previous","issue"] as const) {
+      const run = report[id]
+      if (!run || id === selected || run.at === report[selected]?.at) continue
+      if (id === "issue" && run.at === report.previous?.at) continue
+      sections.push(captions[id] + "\n" + findings(family, symptom, run, id !== "latest").text)
+    }
+    sections.push("只记录脚本执行过程，不含系统崩溃日志。图片统计不含地图，像素估算不代表进程内存。")
+    try {
+      const text = sections.join("\n\n")
+      if (typeof Pasteboard !== "undefined") await Pasteboard.setString(text)
+      else await Clipboard.copyText(text)
+      setMessage("已复制，可直接粘贴给开发者。")
+    } catch { setMessage("无法复制，可将本页截图发给开发者。") }
+  }
+  const submit = async () => {
+    if (message === "正在提交…") return
+    setMessage("正在提交…")
+    try {
+      await resubmitWidget()
+      setMessage("已请求系统重绘，车况时间保持不变。稍后可重新读取记录。")
+    } catch (error) {
+      traceFailure("retry", error)
+      setMessage("提交失败，请返回车况页下拉刷新。")
+    }
+  }
   return (
-    <List navigationTitle="小组件问题反馈" navigationBarTitleDisplayMode="inline"
-      onAppear={() => reload(family)}>
-      <Section footer={<Text font="caption">选好出问题的组件和现象，截这页发给开发者就好。</Text>}>
+    <List navigationTitle="小组件问题反馈" navigationBarTitleDisplayMode="inline" onAppear={() => reload(family)}>
+      <Section>
         <Picker title="哪个组件" pickerStyle="menu" value={family} onChanged={(value: string) => reload(value as FamilyKey)}>
           {families.map(id => <Text key={id} tag={id}>{FAMILY_NAMES[id]}</Text>)}
         </Picker>
-        <Picker title="遇到的问题" pickerStyle="menu" value={symptom} onChanged={selectSymptom}>
+        <Picker title="遇到的问题" pickerStyle="menu" value={symptom}
+          onChanged={(value: string) => { selectSymptom(value); setMessage("") }}>
           {symptoms.map(item => <Text key={item} tag={item}>{item}</Text>)}
         </Picker>
       </Section>
-      <Section footer={<Text font="caption">只在本机记录，不会自动发送。截图无需附带账号、车牌、位置或网络日志。</Text>}>
-        <VStack alignment="leading" spacing={9} padding={{ vertical: 5 }}>
+      <Section footer={<Text font="caption">只在本机记录。复制时附带可查看的前次和异常记录，不含账号、车牌、位置或原始网络日志。</Text>}>
+        <VStack alignment="leading" spacing={7} padding={{ vertical: 5 }}>
           <HStack spacing={6}>
-            <Image systemName={status === STAGES.done ? "doc.text" : "exclamationmark.circle"}
-              foregroundStyle={status === STAGES.done ? "#166DFF" : "#E58C14"} />
-            <Text font={16} fontWeight="semibold">{status}</Text>
-            <Spacer minLength={0} />
-            <Text font="caption" foregroundStyle="secondaryLabel">{previous && alternate ? alternateLabel : "最近一次"}</Text>
+            <Image systemName={info.finding.warning ? "exclamationmark.circle" : "info.circle"}
+              foregroundStyle={info.finding.warning ? "#E58C14" : "#166DFF"} />
+            <Text font={16} fontWeight="semibold">{info.finding.title}</Text>
           </HStack>
-          <Line label={familyName} value={`v${version} · ${os}`} />
-          {run ? (
-            <VStack spacing={9}>
-              <Line label="运行时间" value={time(run.at)} />
-              <Line label="最后一步" value={`${STAGES[run.stage] || "—"} · ${Math.round(run.ms)} ms`} />
-              <Line label={theme ? "当时主题" : "当前设置"} value={`${theme ?? mode} · ${onLockScreen ? "系统配色" : colors[skin]}`} />
-              {run.background && !onLockScreen ? <Line label="背景" value={BACKGROUNDS[run.background]} /> : null}
-              {run.car != null ? <Line label="图片" value={`${run.car ? "车图已加载" : "占位图标"} · ${run.logo ? "自定义车标" : "内置车标"}`} /> : null}
-              {run.map ? <Line label="地图" value={MAPS[run.map]} /> : null}
-              {run.data ? <Line label="车况" value={DATA[run.data]} /> : null}
-              {run.synced ? <Line label="上次同步" value={time(run.synced)} /> : null}
-              {run.interval ? <Line label="刷新间隔" value={Number(run.interval) + " 分钟"} /> : null}
-            </VStack>
-          ) : (
-            <VStack spacing={9}>
-              <Line label="当前设置" value={mode + " · " + colors[skin]} />
-              <Text font="caption" foregroundStyle="secondaryLabel">还没读到这个尺寸的记录。确认组件选中了「BMW MINI 小助手」并打开「远程更新」。仍是白板也可以直接截图。</Text>
-            </VStack>
-          )}
-          {status === STAGES.done ? <Text font="caption" foregroundStyle="secondaryLabel">脚本已提交内容，无法确认系统最终显示的画面。</Text> : null}
+          <Text font={13} foregroundStyle="secondaryLabel">{info.finding.hint}</Text>
+          <Line label={info.title} value={captions[selected]} />
+          {info.finding.title !== info.status ? <Line label="运行结果" value={info.status} /> : null}
         </VStack>
-        {alternate ? <Button title={previous ? "查看最近一次运行" : "查看" + alternateLabel + "记录"} action={() => selectPrevious(!previous)} /> : null}
+        <Button title="复制诊断报告" systemImage="doc.on.doc" action={copy} />
         <Button title="重新读取记录" systemImage="arrow.clockwise" action={() => reload(family)} />
+        {message ? <Text font="caption" foregroundStyle="secondaryLabel">{message}</Text> : null}
+        {selected !== "latest" ? <Button title="查看最近一次运行" action={() => change("latest")} /> : null}
+        {issue && selected !== "issue" ? <Button title="查看上次异常记录" action={() => change("issue")} /> : null}
+        {previous && selected !== "previous" && (!issue || report.previous?.at !== report.issue?.at)
+          ? <Button title="查看上一次记录" action={() => change("previous")} /> : null}
       </Section>
+      {info.blocks.filter(block => block.rows.length > 0).map(block => (
+        <Section key={block.title} header={<Text font="headline">{block.title}</Text>}
+          footer={block.title === "图片用量" ? <Text font="caption">只统计可读取的图片，不含地图。像素按单份 RGBA 估算，无法据此确定进程峰值或内存溢出。</Text> :
+            block.title === "刷新时间" ? <Text font="caption">申请时间由脚本提供，实际运行和重绘由系统安排。同尺寸的多个组件共用记录。</Text> : undefined}>
+          <VStack spacing={9} padding={{ vertical: 4 }}>
+            {block.rows.map(([label,value],i) => <Line key={i} label={label} value={value} />)}
+          </VStack>
+        </Section>
+      ))}
+      {family !== "preview" ? <Section footer={<Text font="caption">仅重新提交已有车况，不改变上次成功同步的时间。建议先复制诊断报告。</Text>}>
+        <Button title="重新提交到桌面" systemImage="arrow.triangle.2.circlepath" action={submit} />
+      </Section> : null}
     </List>
   )
 }

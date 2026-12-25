@@ -15,7 +15,9 @@ import {
 import type { CompanionSettings, VehicleSnapshot, WallpaperKind, WidgetAppearance } from "./domain"
 import type { WallpaperVariant } from "./assets"
 import type { HolidayId } from "./holiday-calendar"
+import type { ImageProbe } from "./widget-diagnostics"
 import { HOLIDAYS } from "./holiday-themes"
+import { preparedLettering, preparedMeter, type HolidayRenderer } from "./holiday-compat"
 import { meterSVG } from "./holiday-meter"
 import { widgetUpdateTime, WidgetTimeLabel } from "./widget-time"
 import { BrandLogo } from "./brand-logo"
@@ -53,6 +55,8 @@ interface DashboardOptions {
   settings: CompanionSettings
   kind: WallpaperKind
   appearance: WidgetAppearance
+  renderer?: HolidayRenderer
+  probe?: ImageProbe
   holiday?: HolidayId | null
   showGreeting?: boolean
   failed?: boolean
@@ -64,7 +68,7 @@ interface DashboardOptions {
 // 每个预览都有自己的配色。设置页、裁切页和桌面可独立渲染，不依赖最后一次写入的全局变量。
 export function dashboardStyle({
   settings, kind, appearance, holiday = null, showGreeting = false, failed = false,
-  themedLetters, widgetURL, widgetBackground,
+  renderer = "standard", probe, themedLetters, widgetURL, widgetBackground,
 }: DashboardOptions) {
   const lightGradient = kind === "color" && isLightGradient(settings.wallpaperColorTop, settings.wallpaperColorBottom)
   function adaptive<T>(light: T, dark: T): T | DynamicImageSource<T> {
@@ -134,7 +138,7 @@ export function dashboardStyle({
   }
 
   return {
-    settings, holiday, showGreeting, failed, themedLetters, widgetURL, widgetBackground,
+    settings, appearance, renderer, probe, holiday, showGreeting, failed, themedLetters, widgetURL, widgetBackground,
     adaptive, widgetAccent, stateColors, warningColor, pillBackground, lockTint,
     onDarkSurface, darkColor, tirePairColor,
   }
@@ -238,7 +242,8 @@ function HolidayEnergy({ style, id, snapshot, small = false, compact = false }: 
 }) {
   const pct = primaryEnergyPercent(snapshot)
   const energy = pct == null ? undefined : Math.round(pct)
-  const night = meterSVG(id, energy)
+  const bitmap = style.renderer === "prepared" && energy != null ? preparedMeter(id, energy, style.appearance, style.probe) : null
+  const night = style.renderer === "standard" ? meterSVG(id, energy) : ""
   const code = night ? style.adaptive(meterSVG(id, energy, true), night) : ""
   const width = small ? 103 : 138
   const range = snapshot.energy.rangeKm
@@ -258,7 +263,10 @@ function HolidayEnergy({ style, id, snapshot, small = false, compact = false }: 
           {energySecondaryText(snapshot)}
         </Text>
       </HStack>
-      {code ? (
+      {bitmap ? (
+        <Image image={bitmap} renderingMode="original" resizable
+          frame={{ width, height: small ? 12 : compact ? 13 : 16 }} />
+      ) : code ? (
         <SVG code={code} renderingMode="original" widgetAccentedRenderingMode="fullColor" resizable
           frame={{ width, height: small ? 12 : compact ? 13 : 16 }} />
       ) : null}
@@ -362,7 +370,10 @@ export function StatusBoard({ style, snapshot, car, carContent, logo, logoConten
   const consumption = consumptionText(snapshot, settings)
   const safety = displaySafety(snapshot, settings.refreshIntervalMinutes ?? 30, failed)
   // 节日只决定字形，平日固定主题也保留两行普通字。
-  const lettering = holiday && showGreeting && safety.safe && themedLetters ? themedLetters(holiday) : null
+  const decorate = holiday && showGreeting && safety.safe
+  const prepared = holiday && decorate && style.renderer === "prepared"
+    ? preparedLettering(holiday, style.appearance, style.probe) : null
+  const lettering = holiday && decorate && style.renderer === "standard" && themedLetters ? themedLetters(holiday) : null
   const compact = !!holiday && height != null && height < 135
   const tight = !!holiday && height != null && height < 149
   const expand = height != null || stretch
@@ -443,7 +454,12 @@ export function StatusBoard({ style, snapshot, car, carContent, logo, logoConten
 
         {/* 右列：节日艺术字与日常水印共用一处。它们都在车图后方，不挤占底部提示。 */}
         <ZStack frame={{ maxWidth: Infinity, ...heightLimit }} padding={{ leading: 5 }}>
-          {lettering ? (
+          {prepared ? (
+            <VStack alignment="leading" spacing={0} frame={{ maxWidth: Infinity, maxHeight: Infinity, alignment: "topLeading" }}>
+              <Image image={prepared} renderingMode="original" resizable
+                frame={{ width: 72, height: 58 }} accessibilityLabel="ALL GOOD" />
+            </VStack>
+          ) : lettering ? (
             <VStack alignment="leading" spacing={0} frame={{ maxWidth: Infinity, maxHeight: Infinity, alignment: "topLeading" }}>
               {/* 沿用原生两行文字的实际排版尺寸。只覆盖字形，外层才撑满右列。 */}
               <Text font={24} fontWeight="bold" lineLimit={2} foregroundStyle="clear"
@@ -525,7 +541,7 @@ export function WidgetForeground({ variant, width, height, snapshot, car, carCon
   logoContent?: VirtualNode
   kind: WallpaperKind
   settings: CompanionSettings
-  theme?: Pick<DashboardOptions, "holiday" | "showGreeting" | "themedLetters" | "appearance">
+  theme?: Pick<DashboardOptions, "renderer" | "holiday" | "showGreeting" | "themedLetters" | "appearance">
 }) {
   // GeometryReader 首次布局可能尚未取得尺寸，避免向原生视图传入无效的缩放比例。
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null

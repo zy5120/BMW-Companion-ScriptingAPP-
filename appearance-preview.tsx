@@ -8,6 +8,7 @@ import { CROP_RATIO, placement, type Crop, type CropTarget } from "./crop-geomet
 import { wallpaperGradient } from "./wallpaper"
 import { holidayWallpaper } from "./holiday-art"
 import { letteringPath } from "./holiday-lettering"
+import { HOLIDAYS } from "./holiday-themes"
 import type { HolidayId } from "./holiday-calendar"
 import { WidgetForeground } from "./widget-dashboard"
 
@@ -51,8 +52,14 @@ function DraftLayer({ layer }: { layer: Layer }) {
 }
 
 // 编辑车图和车标时按当前主题合成。编辑背景时始终露出待选的日常背景。
-function previewTheme(id: HolidayId | null, variant: WallpaperVariant, light: boolean, showGreeting: boolean) {
+function previewTheme(id: HolidayId | null, variant: WallpaperVariant, light: boolean, showGreeting: boolean, simple = false) {
   if (!id) return
+  if (simple) {
+    const palette = HOLIDAYS[id]
+    return { photo: null, holiday: id, showGreeting, renderer: "simple" as const,
+      appearance: light ? "light" as const : "dark" as const,
+      gradient: light ? wallpaperGradient(palette.dayBase, palette.dayGlow) : wallpaperGradient(palette.base, palette.glow) }
+  }
   const photo = holidayWallpaper(id, variant === "small", light)
   if (!photo) return
   let letters: string | null = null
@@ -72,7 +79,7 @@ export function DashboardPreview({ data, variant, width, layer, dim, hideInfo, t
 }) {
   const { settings, snapshot, car, logo } = data
   const height = width / CROP_RATIO[variant]
-  const photo = theme?.photo ?? (settings.wallpaperKind === "photo" ? data.photos[variant] : null)
+  const photo = theme ? theme.photo : (settings.wallpaperKind === "photo" ? data.photos[variant] : null)
   const editingPhoto = layer?.target === variant
   const kind = editingPhoto || photo ? "photo" : settings.wallpaperKind === "color" ? "color" : "none"
   const shade = theme ? 0 : Math.max(0, Math.min(0.85, dim ?? settings.wallpaperDim ?? 0.35))
@@ -80,7 +87,7 @@ export function DashboardPreview({ data, variant, width, layer, dim, hideInfo, t
   return (
     <ZStack frame={{ width, height }} clipped allowsHitTesting={false}
       clipShape={{ type: "rect", cornerRadius: Math.min(width, height) * 0.153, style: "continuous" }}>
-      <Rectangle fill={kind === "color" ? wallpaperGradient(settings.wallpaperColorTop, settings.wallpaperColorBottom) : bg}
+      <Rectangle fill={theme?.gradient ?? (kind === "color" ? wallpaperGradient(settings.wallpaperColorTop, settings.wallpaperColorBottom) : bg)}
         frame={{ width, height }} />
       {editingPhoto ? <CroppedLayer {...layer} width={width} /> : photo ? (
         <Image image={photo} resizable scaleToFill frame={{ width, height }} clipped />
@@ -132,8 +139,8 @@ export function PreviewRow({ data, layer }: { data: PreviewData; layer?: Layer }
   const [variant, setVariant] = useState<WallpaperVariant>("wide")
   const holiday = layer ? data.activeHoliday : null
   const light = !data.settings.alwaysDarkBackground && Device.colorScheme !== "dark"
-  const theme = useMemo(() => previewTheme(holiday, variant, light, data.showGreeting),
-    [holiday, variant, light, data.showGreeting])
+  const theme = useMemo(() => previewTheme(holiday, variant, light, data.showGreeting, data.settings.holidaySimple),
+    [holiday, variant, light, data.showGreeting, data.settings.holidaySimple])
   const maxWidth = variant === "small" ? 180 : 350
   return (
     <VStack spacing={10} frame={{ maxWidth: Infinity }}>

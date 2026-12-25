@@ -134,6 +134,7 @@ export interface CompanionSettings {
   // 旧版总开关保持原值。自动模式默认开启，关闭总开关时保留模式和手动选择。
   holidayThemesEnabled?: boolean
   holidayThemesAutomatic?: boolean
+  holidaySimple?: boolean
   fixedHolidayTheme?: HolidayId
   // 手动能源类型覆盖（按 VIN 兑底，key 为 VIN；自动识别失败/有误时用户可手动指定）
   energyTypeOverrides?: Record<string, "fuel" | "electric" | "hybrid">
