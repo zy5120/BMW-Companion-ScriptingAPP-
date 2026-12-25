@@ -1,5 +1,5 @@
 // 版本号与更新日志（用于「更新展示」sheet 与设置页版本号）
-export const CURRENT_VERSION = "0.6.23"
+export const CURRENT_VERSION = "0.6.24"
 
 export interface VersionNote {
   version: string
@@ -11,6 +11,13 @@ export interface VersionNote {
 // 新增版本时在顶部加一条，并把 CURRENT_VERSION 同步更新。
 export const CHANGELOG: VersionNote[] = [
   {
+    version: "0.6.24",
+    title: "优化登录提示",
+    notes: [
+      "简化登录验证的说明文字。",
+    ],
+  },
+  {
     version: "0.6.23",
     title: "精简预览入口",
     notes: [
@@ -21,8 +28,8 @@ export const CHANGELOG: VersionNote[] = [
     version: "0.6.22",
     title: "更换宝马登录方式",
     notes: [
-      "登录、短信验证码与令牌刷新改为直连宝马官方服务器，不再经过第三方登录服务（106.53.206.145）。",
-      "只向 Bimmer 请求匿名的宝马风控 Approov token，不会发送手机号、验证码或宝马登录凭证；登录时自动识别滑块验证码。",
+      "登录与刷新改为向第三方服务器请求验证，不再经过旧的登录服务。",
+      "登录时自动完成滑块验证。",
       "首次登录前会弹出新的登录验证说明，需要重新同意一次。",
     ],
   },

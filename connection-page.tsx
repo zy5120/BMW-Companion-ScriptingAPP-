@@ -80,9 +80,9 @@ function errorMessage(error: unknown): string {
     SMS_CHALLENGE_INVALID: "短信验证码挑战异常，请重新发送。",
     LOGIN_REJECTED: "登录失败，请稍后重试。",
     LOGIN_TOKEN_CONTRACT_INVALID: "BMW 登录响应异常，请稍后重试。",
-    BIMMER_APPROOV_UNREACHABLE: "无法连接 Bimmer Approov 服务，请检查网络后重试。",
-    BIMMER_APPROOV_RESPONSE_INVALID: "Bimmer Approov 响应异常，请稍后重试。",
-    BIMMER_APPROOV_DECRYPT_FAILED: "Bimmer Approov 响应校验失败，请稍后重试。",
+    BIMMER_APPROOV_UNREACHABLE: "无法连接验证服务器，请检查网络后重试。",
+    BIMMER_APPROOV_RESPONSE_INVALID: "验证服务器响应异常，请稍后重试。",
+    BIMMER_APPROOV_DECRYPT_FAILED: "验证服务器响应校验失败，请稍后重试。",
     BIMMER_BMW_UNREACHABLE: "无法连接 BMW 登录服务，请检查网络后重试。",
     CAPTCHA_CREATE_REJECTED: "获取滑块验证码失败，请稍后重试。",
     CAPTCHA_CONTRACT_INVALID: "滑块验证码响应异常，请稍后重试。",
@@ -102,7 +102,7 @@ function errorMessage(error: unknown): string {
   }
   if (known[code]) return known[code]
   if (code.startsWith("BMW_HTTP_")) return `BMW 请求失败（${code.replace("BMW_HTTP_", "HTTP ")}）。`
-  if (code.startsWith("BIMMER_APPROOV_HTTP_")) return `Bimmer Approov 请求失败（${code.replace("BIMMER_APPROOV_HTTP_", "HTTP ")}）。`
+  if (code.startsWith("BIMMER_APPROOV_HTTP_")) return `验证服务器请求失败（${code.replace("BIMMER_APPROOV_HTTP_", "HTTP ")}）。`
   return `操作失败：${code.slice(0, 120)}`
 }
 
@@ -429,7 +429,7 @@ export function ConnectionPage() {
 
       <Section
         header={<Text font="headline">登录验证</Text>}
-        footer={<Text font="caption">登录与 token 刷新直连宝马官方（myprofile.bmw.com.cn）；只有获取匿名 Approov 风控 token 时会请求 Bimmer（projectb-api.widgetc.cn，非 BMW 官方），该请求不包含手机号、短信验证码或 BMW 登录凭证。脚本在设备上自动完成滑块验证。首次登录前会弹窗征得同意。</Text>}
+        footer={<Text font="caption">登录与刷新令牌需要向第三方服务器请求验证。首次登录前会弹窗征得同意。</Text>}
       />
 
       {!loggedIn && !checking && !retryable ? (

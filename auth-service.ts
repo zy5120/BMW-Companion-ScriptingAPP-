@@ -57,7 +57,7 @@ export function getLoginDisclosure(): { providerId: string; host: string; messag
     providerId: "bimmer-approov",
     host: BIMMER_API_HOST,
     message:
-      "登录与刷新 token 需要向 Bimmer（projectb-api.widgetc.cn，非 BMW 官方）请求匿名 Approov 风控 token；该请求不会发送手机号、短信验证码或 BMW 登录凭证。手机号、短信验证码、登录与刷新请求直接发送给宝马官方。Bimmer 接口仍能看到 IP 与请求元数据。",
+      "登录与刷新令牌需要向第三方服务器请求验证。",
   }
 }
 
