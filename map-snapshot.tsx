@@ -4,8 +4,9 @@ import { loadSettings, parseWidgetParameter, resolvePrivacy, scriptKeyNamespace,
 import { loadNightMap, NightMapView, type NightMap } from "./night-map"
 import { loadTileMap, TileMapView, VehicleMapMarker, type TileMap } from "./map-tiles"
 
-// v10 起 Pro 只缓存无标记的原生底图，不复用旧版带尖角图钉的快照。
-export const MAP_RENDER_VERSION = 10
+// v11 仍缓存无标记的底图。保持相同比例，在生成时限制像素，避免解码旧大图。
+export const MAP_RENDER_VERSION = 11
+const MAP_SIZE = { width: 496, height: 352 }
 const MAP_MAX_AGE_MS = 24 * 60 * 60 * 1000
 
 type NativeMap = { kind: "native"; image: UIImage; vehicleName: string }
@@ -33,6 +34,10 @@ function mapSnapshotPath({ vin, dark, version, generated }: NativeCache): string
   return `${FileManager.appGroupDocumentsDirectory}/car-location-map-${scriptKeyNamespace()}-${vin}-${variant}-v${version}-${generated}.png`
 }
 
+function fitsMap(image: UIImage | null): image is UIImage {
+  return !!image && image.width === MAP_SIZE.width && image.height === MAP_SIZE.height && image.scale === 1
+}
+
 function loadNativeCache({ latitude, longitude, vin, dark }: MapRequest): UIImage | null {
   try {
     const meta = Storage.get<NativeCache>(nativeKey(dark), { shared: true })
@@ -42,7 +47,8 @@ function loadNativeCache({ latitude, longitude, vin, dark }: MapRequest): UIImag
     if (!vin || meta.vin !== vin || meta.dark !== dark ||
         meta.version !== MAP_RENDER_VERSION || !Number.isFinite(age) || age < 0 || age >= MAP_MAX_AGE_MS ||
         meta.latitude !== latitude || meta.longitude !== longitude) return null
-    return UIImage.fromFile(mapSnapshotPath(meta))
+    const image = UIImage.fromFile(mapSnapshotPath(meta))
+    return fitsMap(image) ? image : null
   } catch { return null }
 }
 
@@ -54,11 +60,11 @@ async function nativeMap(request: MapRequest): Promise<NativeMap | null> {
   const snap = await MapSnapshotter.take({
     region: { center, span: { latitudeDelta: 0.0008, longitudeDelta: 0.0008 } },
     // 已指定像素尺寸，不再乘设备倍率，控制双份快照的峰值内存。
-    size: { width: 620, height: 440 }, scale: 1,
+    size: MAP_SIZE, scale: 1,
     mapStyle: { style: "standard", showsTraffic: false },
     appearance: dark ? "dark" : "light",
   })
-  if (!snap?.image) return null
+  if (!snap || !fitsMap(snap.image)) return null
   try {
     const png = snap.image.toPNGData()
     if (vin && png && !loadSettings().privacyMode) {
@@ -145,11 +151,13 @@ export async function loadAdaptiveWidgetMap(
   const preferDark = Device.colorScheme === "dark"
   const deadline = Date.now() + 4600
   const firstJob = prepareMap(snapshot, preferDark ? "dark" : "light", true)
-  const secondJob = prepareMap(snapshot, preferDark ? "light" : "dark", true)
-  const first = await within(firstJob, 4000)
+  // MapKit 尽量依次出图，避免同时生成两张位图。首张超时仍给另一配色留出时间。
+  const alternate = () => prepareMap(snapshot, preferDark ? "light" : "dark", true)
+  const secondJob = canUseNativeMap() ? null : alternate()
+  const first = await within(firstJob, secondJob ? 4000 : 2600)
   // 冷启动的矢量图需要先取得目录，再请求瓦片。预留两个请求的总用时。
   const extra = first?.kind === "tiles" ? 3000 : first ? 1200 : 4600
-  const second = await within(secondJob, Math.min(deadline - Date.now(), extra))
+  const second = await within(secondJob ?? alternate(), Math.min(deadline - Date.now(), secondJob ? extra : 2000))
   const dark = preferDark ? first : second
   const light = (preferDark ? second : first) ?? (dark?.kind === "night" ? vectorDay(dark) : null)
   if (light && dark) {
@@ -195,6 +203,11 @@ export async function refreshMapSnapshot(
   const map = await loadMap(latitude, longitude, vehicleName, vin)
   if (!map) return false
   if (Script.env !== "widget") {
+    // 默认跟随系统时，尽量让 App 先备好两种原生底图，组件直接读共享小图。
+    if (map.kind === "native" && vin && widgetAppearance(loadSettings()) === "system") {
+      const alternate = Device.colorScheme === "dark" ? "light" : "dark"
+      await within(loadMap(latitude, longitude, vehicleName, vin, alternate), 2000)
+    }
     try { Widget.reloadAll() } catch {}
   }
   return true

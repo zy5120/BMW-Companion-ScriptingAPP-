@@ -1,4 +1,6 @@
 // 只处理图片与本地缓存。不记录网址、响应正文、标识符或原始异常。
+import { prepareThumbnail } from "./widget-thumbnails"
+
 export interface ImageCheck {
   code: string
   message: string
@@ -106,6 +108,7 @@ export function decodeOfficialImage(vin: string, bytes: Data | null, mime = ""):
     let payload = bytes
     try { payload = image.toPNGData() ?? bytes } catch {}
     saved = storeImage(vin, payload)
+    if (saved) prepareThumbnail(carImageCachePath(vin), "car", image)
   } catch {}
   return {
     code: saved ? "OK" : "S01", image, saved,

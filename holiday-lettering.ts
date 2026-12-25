@@ -111,6 +111,9 @@ export function letteringSVG(id: HolidayId, light: boolean): string {
 }
 
 // 保留原先的透明镂空字形，只在实际需要时读取。
-export function letteringPNG(id: HolidayId, light: boolean): UIImage | null {
-  return UIImage.fromFile(`${Script.directory}/theme-art/${letterStyle(id)}-${light ? "light" : "dark"}-letters.png`)
+export function letteringPath(id: HolidayId, light: boolean): string | null {
+  try {
+    const path = `${Script.directory}/theme-art/${letterStyle(id)}-${light ? "light" : "dark"}-letters.png`
+    return FileManager.existsSync(path) ? path : null
+  } catch { return null }
 }

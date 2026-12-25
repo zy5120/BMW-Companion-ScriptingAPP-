@@ -116,7 +116,7 @@ export function drawNightMap(batch: NightTiles, vehicleName: string, includeDay 
   // 一次解析，按两份制图样式输出。日间瓦片缺失时，沿用这批道路和标注。
   function vectorScene(day: boolean) {
     return [
-      '<svg xmlns="http://www.w3.org/2000/svg" width="1020" height="765" viewBox="0 0 680 510">',
+      '<svg xmlns="http://www.w3.org/2000/svg" width="680" height="510" viewBox="0 0 680 510">',
       `<rect width="680" height="510" fill="${day ? "#EEF2F4" : "#121F33"}"/>`,
       fill("campus", day ? "#E9E5EF" : "#1A2A43"), fill("park", day ? "#C7E6CB" : "#143C40"),
       fill("water", day ? "#A5DAF5" : "#104A73"), stroke("waterway", day ? "#80C7ED" : "#16557A", 1.8),

@@ -56,7 +56,7 @@ interface DashboardOptions {
   holiday?: HolidayId | null
   showGreeting?: boolean
   failed?: boolean
-  themedLetters?: (id: HolidayId) => UIImage | DynamicImageSource<UIImage> | null
+  themedLetters?: (id: HolidayId) => string | DynamicImageSource<string> | null
   widgetURL?: string
   widgetBackground?: CommonViewProps["widgetBackground"]
 }
@@ -188,11 +188,12 @@ function energyIcon(snapshot: VehicleSnapshot): string {
 
 // ---------- 通用小部件 ----------
 
-function LogoView({ style, snapshot, logo, logoContent }: Pick<BoardProps, "style" | "snapshot" | "logo" | "logoContent">) {
+// 车标对齐车型行的中心。小号和紧凑布局留 20pt，其余布局给足 22pt。
+function LogoView({ style, snapshot, logo, logoContent, size }: Pick<BoardProps, "style" | "snapshot" | "logo" | "logoContent"> & { size: number }) {
   if (logoContent) {
-    return <ZStack frame={{ width: 16, height: 16 }} clipped>{logoContent}</ZStack>
+    return <ZStack frame={{ width: size, height: size }} clipped>{logoContent}</ZStack>
   }
-  return <BrandLogo brand={snapshot.identity.brand} size={16} onDark={style.onDarkSurface()} vin={snapshot.vin} custom={logo} />
+  return <BrandLogo brand={snapshot.identity.brand} size={size} onDark={style.onDarkSurface()} vin={snapshot.vin} custom={logo} />
 }
 
 function CarView({ style, car, carContent, maxHeight = 108 }: Pick<BoardProps, "style" | "car" | "carContent"> & { maxHeight?: number }) {
@@ -285,12 +286,12 @@ export function SmallWidget({ style, snapshot, car, carContent, logo, logoConten
       foregroundStyle={style.darkColor("label")}
     >
       {/* 右上角保留品牌标志，行驶时下方不再重复显示汽车图标。 */}
-      <HStack spacing={6}>
+      <HStack spacing={4}>
         <Text font={holiday ? 19 : "title3"} fontWeight="bold" lineLimit={1} minScaleFactor={0.5}>
           {model}
         </Text>
         <Spacer minLength={0} />
-        <LogoView style={style} snapshot={snapshot} logo={logo} logoContent={logoContent} />
+        <LogoView size={20} style={style} snapshot={snapshot} logo={logo} logoContent={logoContent} />
       </HStack>
       <HStack alignment="top" spacing={2}>
         {holiday ? <HolidayEnergy style={style} id={holiday} snapshot={snapshot} small /> : (
@@ -303,10 +304,12 @@ export function SmallWidget({ style, snapshot, car, carContent, logo, logoConten
         )}
         <Spacer minLength={0} />
         {!info.driving ? (
-          <Image systemName={info.locked ? "lock.shield.fill" : "xmark.shield.fill"}
-            font={12} frame={{ width: 16, height: 16 }}
-            foregroundStyle={style.lockTint(info) as any}
-            background={holiday ? style.pillBackground() : "clear"} clipShape="circle" accessibilityLabel={info.text} />
+          <ZStack frame={{ width: 20, height: 16 }}>
+            <Image systemName={info.locked ? "lock.shield.fill" : "xmark.shield.fill"}
+              font={12} frame={{ width: 16, height: 16 }}
+              foregroundStyle={style.lockTint(info) as any}
+              background={holiday ? style.pillBackground() : "clear"} clipShape="circle" accessibilityLabel={info.text} />
+          </ZStack>
         ) : null}
       </HStack>
       <Spacer minLength={0} />
@@ -384,7 +387,7 @@ export function StatusBoard({ style, snapshot, car, carContent, logo, logoConten
             background={holiday ? style.pillBackground() : "clear"}
             clipShape={{ type: "rect", cornerRadius: 4 }}>{snapshot.identity.plate ?? snapshot.identity.plateMasked ?? ""}</Text>
         ) : null}
-        <LogoView style={style} snapshot={snapshot} logo={logo} logoContent={logoContent} />
+        <LogoView size={compact ? 20 : 22} style={style} snapshot={snapshot} logo={logo} logoContent={logoContent} />
       </HStack>
 
       {/* 主体：左信息 + 右车图 */}
@@ -446,7 +449,7 @@ export function StatusBoard({ style, snapshot, car, carContent, logo, logoConten
               <Text font={24} fontWeight="bold" lineLimit={2} foregroundStyle="clear"
                 accessibilityLabel="ALL GOOD"
                 overlay={
-                  <Image image={lettering}
+                  <Image filePath={lettering}
                     renderingMode="original" widgetAccentedRenderingMode="fullColor" resizable />
                 }
               >

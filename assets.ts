@@ -1,10 +1,11 @@
 // 自定义素材（车辆图 / 组件壁纸）
 // 统一存放在 App Group 目录：主 App 与桌面组件都能读取，退出登录/清理缓存不会丢。
 // 命名带脚本命名空间，同一设备安装多个本脚本时互不覆盖。
+import { prepareThumbnail, removeThumbnail } from "./widget-thumbnails"
 import type { Crop } from "./crop-geometry"
 import { loadSettings, saveSettings, scriptKeyNamespace } from "./storage"
 
-// 车辆图最长边（组件里最大也就 ~200pt，1600px 足够清晰且体积可控）
+// 编辑用车辆源图的最长边
 const CAR_MAX_EDGE = 1600
 // 壁纸源图最长边（裁切前保留一份，方便之后重新裁切）
 const WALLPAPER_MAX_EDGE = 2000
@@ -94,7 +95,7 @@ function readImage(path: string): UIImage | null {
 
 // ---------- 自定义车辆图 ----------
 
-function activeCarPath(vin?: string): string | null {
+export function activeCarPath(vin?: string): string | null {
   try {
     const key = vin?.trim().toUpperCase()
     const settings = loadSettings()
@@ -152,7 +153,7 @@ export async function pickCarImageFromLibrary(): Promise<UIImage | null> {
 
 export type VehicleAsset = "car" | "logo"
 
-function assetPath(kind: VehicleAsset, vin?: string) {
+export function assetPath(kind: VehicleAsset, vin?: string) {
   const path = customCarImagePath(vin)
   return kind === "logo" ? path.replace("/custom-car-", "/custom-logo-") : path
 }
@@ -188,7 +189,7 @@ export function saveCarPreference(vin: string | undefined, url: string, crop?: C
 
 export function saveVehicleCrop(kind: VehicleAsset, vin: string | undefined, source: UIImage,
   image: UIImage, crop: Crop, url = "", reusingSource = false): UIImage {
-  // 组件只读小尺寸透明 PNG，只有再次编辑才读取原图。
+  // 保留 App 预览成品和裁切源图，组件另存小图。
   const output = normalized(image, kind === "logo" ? 192 : 960)
   const files = [{ path: assetPath(kind, vin), image: output }]
   if (!reusingSource) files.push({ path: sourcePath(kind, vin), image: source })
@@ -198,12 +199,14 @@ export function saveVehicleCrop(kind: VehicleAsset, vin: string | undefined, sou
     const key = vin?.trim().toUpperCase() || "demo"
     saveSettings({ ...s, customLogoCrops: { ...s.customLogoCrops, [key]: crop } }, true)
   })
+  prepareThumbnail(files[0].path, kind, output)
   return output
 }
 
 export function restoreBrandLogo(vin?: string) {
   const path = assetPath("logo", vin)
   if (exists(path)) FileManager.removeSync(path)
+  removeThumbnail(path, "logo")
   drop(sourcePath("logo", vin))
 }
 
@@ -222,11 +225,14 @@ export function hasCustomWallpaper(): boolean {
 }
 
 // 读取指定尺寸的壁纸；没裁切过的尺寸会用另一份或旧版整图兑底
-export function loadCustomWallpaper(variant: WallpaperVariant = "wide"): UIImage | null {
-  const candidates = variant === "small"
+export function wallpaperPaths(variant: WallpaperVariant): string[] {
+  return variant === "small"
     ? [wallpaperVariantPath("small"), wallpaperVariantPath("wide"), customWallpaperPath()]
     : [wallpaperVariantPath("wide"), customWallpaperPath(), wallpaperVariantPath("small")]
-  for (const path of candidates) {
+}
+
+export function loadCustomWallpaper(variant: WallpaperVariant = "wide"): UIImage | null {
+  for (const path of wallpaperPaths(variant)) {
     const image = readImage(path)
     if (image) return image
   }
@@ -266,10 +272,14 @@ export function saveWallpaperCrops(source: UIImage, small: UIImage, wide: UIImag
   commitImages(files, () => saveSettings({
     ...loadSettings(), wallpaperKind: "photo", wallpaperCrops: crops, wallpaperDim: dim,
   }, true))
+  prepareThumbnail(files[0].path, "small", files[0].image)
+  prepareThumbnail(files[1].path, "wide", files[1].image)
 }
 
 export function removeCustomWallpaper(): void {
   for (const path of [wallpaperSourcePath(), wallpaperVariantPath("small"), wallpaperVariantPath("wide"), customWallpaperPath()]) {
+    removeThumbnail(path, "small")
+    removeThumbnail(path, "wide")
     try {
       if (exists(path)) FileManager.removeSync(path)
     } catch {}

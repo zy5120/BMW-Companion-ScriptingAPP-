@@ -1,3 +1,4 @@
+import { prepareWidgetImages } from "./widget-images"
 import {
   Button,
   HStack,
@@ -213,6 +214,7 @@ export function ConnectionPage() {
       saveSettings({ ...loadSettings(), selectedVin: vin })
       saveConnectedSnapshot(snapshot)
       setRuntimeMode("connected")
+      prepareWidgetImages(snapshot.vin)
       Widget.reloadAll()
       setStatus(`已切换至 ${snapshot.identity.displayName}`)
       // 切换车辆后刷新大号组件地图，避免地图仍显示上一辆车的位置
@@ -270,6 +272,7 @@ export function ConnectionPage() {
     saveCredentials(normalizedMobile(phone), method)
     saveConnectedSnapshot(snapshot)
     setRuntimeMode("connected")
+    prepareWidgetImages(snapshot.vin)
     Widget.reloadAll()
     await reloadVehicles()
     // 登录成功后自动生成停车位置地图快照，供桌面大号组件使用

@@ -1,5 +1,5 @@
 // 版本号与更新日志（用于「更新展示」sheet 与设置页版本号）
-export const CURRENT_VERSION = "0.6.25"
+export const CURRENT_VERSION = "0.6.26"
 
 export interface VersionNote {
   version: string
@@ -10,6 +10,17 @@ export interface VersionNote {
 // 按新→旧排列，最多保留近 5 条（slice 兜底，超出自动截断；发版时也建议删除最旧条目）。
 // 新增版本时在顶部加一条，并把 CURRENT_VERSION 同步更新。
 export const CHANGELOG: VersionNote[] = [
+  {
+    version: "0.6.26",
+    title: "减轻节日主题的加载负担，放大桌面车标",
+    notes: [
+      "更新后请在 Scripting 里打开一次小助手，自动为已有车图、车标和自定义背景生成小图。以后换图时会同步处理，原图仍可重新裁切。",
+      "针对切换节日主题后出现白屏的反馈，缩小了节日背景、ALL GOOD 艺术字和大号组件地图的图片尺寸。深浅模式仍会跟随你的设置。",
+      "桌面组件优先显示车况。车图还没准备好时会先显示小车图标，避免等待原图下载。",
+      "右上角的 BMW、MINI 和自定义车标都放大了一点，预览也同步调整了。",
+      "遇到白板或显示异常，打开「设置 → 小组件问题反馈」，选好组件和现象，截这一页发给我们就行。记录只保存在本机。",
+    ],
+  },
   {
     version: "0.6.25",
     title: "自定义车图和车标，改善组件加载",

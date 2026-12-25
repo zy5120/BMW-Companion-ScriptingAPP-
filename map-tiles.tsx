@@ -1,4 +1,4 @@
-// 免费版地图。缓存的是不含车标的原始底图，坐标、配色与标志在每次展示时重新计算。
+// 免费版地图。缓存不含车标的等比小图，坐标、配色与标志在每次展示时重新计算。
 // 组件扩展直接布局 UIImage，无需启动主 App、ImageRenderer 或 MapKit。
 import { Circle, EnvironmentValuesReader, GeometryReader, Image, Rectangle, Text, ZStack, fetch } from "scripting"
 import { scriptKeyNamespace } from "./storage"
@@ -7,6 +7,7 @@ import type { WidgetAppearance } from "./domain"
 const ZOOM = 16
 const WORLD = 2 ** ZOOM
 const TILE_AGE = 7 * 24 * 60 * 60 * 1000
+const TILE_EDGE = 208
 // 视口最多展示 2 × 1.35 个瓦片。跨瓦片边界时最多请求 3 × 3。
 const COLUMNS = 2
 const ROWS = 1.35
@@ -52,13 +53,31 @@ function pruneTiles(dir: string): void {
 // App 自动刷新与地图卡片可能同时请求同一位置。只合并正在进行的相同请求。
 const pending = new Map<string, Promise<UIImage | null>>()
 
+function square(image: UIImage, edge: number): boolean {
+  return image.width === edge && image.height === edge && image.scale === 1
+}
+
+// 新下载和旧缓存统一只交给组件 208px 的小图。PNG 保留底图上的细线和文字。
+function thumbnailTile(image: UIImage, path: string): UIImage | null {
+  const tile = image.preparingThumbnail({ width: TILE_EDGE, height: TILE_EDGE })
+  if (!tile || !square(tile, TILE_EDGE)) return null
+  if (path) {
+    try {
+      const png = tile.toPNGData()
+      if (png) FileManager.writeAsDataSync(path, png)
+    } catch { /* 磁盘不可写仍可显示小图 */ }
+  }
+  return tile
+}
+
 async function fetchTile(source: Source, x: number, y: number, path: string): Promise<UIImage | null> {
   try {
     if (path && FileManager.existsSync(path)) {
       const age = fileAge(path)
       if (age >= 0 && age < TILE_AGE) {
         const image = UIImage.fromFile(path)
-        if (image && image.width === 256 && image.height === 256) return image
+        if (image && square(image, TILE_EDGE)) return image
+        if (image && square(image, 256)) return thumbnailTile(image, path)
       }
     }
   } catch {}
@@ -77,11 +96,8 @@ async function fetchTile(source: Source, x: number, y: number, path: string): Pr
       const data = await response.data()
       if (!data || !data.size || data.size > 1024 * 1024) continue
       const image = UIImage.fromData(data)
-      if (!image || image.width !== 256 || image.height !== 256) continue
-      if (path) {
-        try { FileManager.writeAsDataSync(path, data) } catch {}
-      }
-      return image
+      if (!image || !square(image, 256)) continue
+      return thumbnailTile(image, path)
     } catch {}
   }
   return null

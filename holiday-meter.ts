@@ -4,7 +4,7 @@ import type { HolidayId } from "./holiday-calendar"
 export function meterSVG(id: HolidayId, percent: number | undefined, light = false): string {
   if (percent == null || !Number.isFinite(percent) || percent < 0 || percent > 100) return ""
   const count = percent === 0 ? 0 : percent === 100 ? 10 : Math.min(9, Math.max(1, Math.round(percent / 10)))
-  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="414" height="48" viewBox="0 0 138 16">'
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="276" height="32" viewBox="0 0 138 16">'
   // 同节日的场景共用彩灯或红灯笼。平安夜、初一、七夕、情人节有各自的图案。
   if (id === "xmas") id = "christmas"
   if (id === "reunion") id = "spring"

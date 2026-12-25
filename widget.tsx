@@ -14,12 +14,12 @@ import type { VehicleSnapshot, WidgetAppearance } from "./domain"
 import { fixedGreeting, getHoliday, nextHolidayChange, type HolidayId } from "./holiday-calendar"
 import { savedSchedules, syncSchedules } from "./holiday-sync"
 import { holidayMode, HOLIDAYS, isHolidayId } from "./holiday-themes"
-import { holidayWallpaper } from "./holiday-art"
+import { holidayWallpaperPath } from "./holiday-art"
 import { dashboardStyle, SmallWidget, MediumWidget, StatusBoard } from "./widget-dashboard"
-import { letteringPNG } from "./holiday-lettering"
-import { fetchOfficialCarImage, loadCachedCarImage } from "./bmw-client"
-import { loadCustomWallpaper } from "./assets"
+import { letteringPath } from "./holiday-lettering"
+import { loadWidgetCar, loadWidgetLogo, widgetWallpaperPath } from "./widget-images"
 import { resolveWallpaperKind, wallpaperGradient } from "./wallpaper"
+import { beginReport } from "./widget-report"
 import { widgetUpdateTime } from "./widget-time"
 import { isLockScreenFamily, LockScreenWidget } from "./lock-screen"
 import { refreshConnectedSnapshot, isLoginRequired } from "./refresh"
@@ -49,18 +49,18 @@ function adaptive<T>(light: T, dark: T): T | DynamicImageSource<T> {
   return APPEARANCE === "system" ? { light, dark } : APPEARANCE === "dark" ? dark : light
 }
 
-function themedWallpaper(id: HolidayId, small: boolean): UIImage | DynamicImageSource<UIImage> | null {
-  if (APPEARANCE !== "system") return holidayWallpaper(id, small, APPEARANCE === "light")
-  const light = holidayWallpaper(id, small, true)
-  const dark = holidayWallpaper(id, small, false)
-  // 任一张解码失败，使用同样支持深浅切换的渐变，避免文字与背景同色。
+function themedWallpaper(id: HolidayId, small: boolean): string | DynamicImageSource<string> | null {
+  if (APPEARANCE !== "system") return holidayWallpaperPath(id, small, APPEARANCE === "light")
+  const light = holidayWallpaperPath(id, small, true)
+  const dark = holidayWallpaperPath(id, small, false)
+  // 任一张缺失，使用同样支持深浅切换的渐变，避免文字与背景同色。
   return light && dark ? { light, dark } : null
 }
 
-// 透明 PNG 保留 A、O、D 的字腔。与壁纸同样交给系统切换深浅色，解码失败时使用原生文字。
-function themedLetters(id: HolidayId): UIImage | DynamicImageSource<UIImage> | null {
+// 透明 PNG 保留 A、O、D 的字腔。与壁纸同样交给系统切换深浅色，缺图时使用原生文字。
+function themedLetters(id: HolidayId): string | DynamicImageSource<string> | null {
   try {
-    const load = (light: boolean) => letteringPNG(id, light)
+    const load = (light: boolean) => letteringPath(id, light)
     if (APPEARANCE !== "system") return load(APPEARANCE === "light")
     const light = load(true)
     const dark = load(false)
@@ -114,16 +114,17 @@ function BlendedMap({ map, photo }: { map: WidgetMap; photo: boolean }) {
   )
 }
 
-function LargeWidget({ style, snapshot, car, mapImage, privacy, infoHeight, wallpaper, wallpaperDim }: {
+function LargeWidget({ style, snapshot, car, logo, mapImage, privacy, infoHeight, wallpaper, wallpaperDim }: {
   style: ReturnType<typeof dashboardStyle>
   snapshot: VehicleSnapshot
   car: UIImage | null
+  logo: UIImage | null
   mapImage: WidgetMap | null
   privacy: boolean
   // 与中号组件一致的车辆信息可用高度
   infoHeight: number
   // 图片壁纸：只铺在上半部分（与中号一模一样的可视区域）
-  wallpaper?: UIImage | DynamicImageSource<UIImage> | null
+  wallpaper?: string | DynamicImageSource<string> | null
   wallpaperDim?: number
 }) {
   // 信息区固定成中号同样的高度，剩下的空间全部给地图（地图高度由布局自动算）
@@ -143,7 +144,7 @@ function LargeWidget({ style, snapshot, car, mapImage, privacy, infoHeight, wall
             {(proxy) => (
               <ZStack alignment="bottom" frame={{ width: proxy.size.width, height: proxy.size.height }} clipped>
                 <Image
-                  image={wallpaper}
+                  filePath={wallpaper}
                   widgetAccentedRenderingMode={HOLIDAY ? "fullColor" : undefined}
                   resizable
                   scaleToFill
@@ -166,7 +167,7 @@ function LargeWidget({ style, snapshot, car, mapImage, privacy, infoHeight, wall
           </GeometryReader>
         ) : null}
         <VStack spacing={8} padding={10} frame={{ maxWidth: Infinity, height: infoBlockHeight }}>
-          <StatusBoard style={style} snapshot={snapshot} car={car} privacy={privacy} height={infoHeight} />
+          <StatusBoard style={style} snapshot={snapshot} car={car} logo={logo} privacy={privacy} height={infoHeight} />
         </VStack>
       </ZStack>
 
@@ -234,15 +235,18 @@ async function withinBudget<T>(job: () => Promise<T>, ms: number, fallback: T, o
 }
 
 async function main() {
+  let report: ReturnType<typeof beginReport>
   try {
     WIDGET_REFRESH_FAILED = false
     const deadline = Date.now() + RENDER_BUDGET_MS
     let timedOut = false
     const retrySoon = () => { timedOut = true }
-    let snapshot = loadWidgetSnapshot()
-    const settings = loadSettings()
     const family = Widget.family
     const parameter = parseWidgetParameter(Widget.parameter)
+    report = beginReport(family, !!parameter.holidayPreview || !!parameter.appearancePreview)
+    let snapshot = loadWidgetSnapshot()
+    const initial = snapshot
+    const settings = loadSettings()
     APPEARANCE = parameter.appearancePreview === "light" || parameter.appearancePreview === "dark"
       ? parameter.appearancePreview : widgetAppearance(settings)
 
@@ -255,6 +259,7 @@ async function main() {
     const privacy = resolvePrivacy(parameter, settings)
     const mode = allowTheme ? holidayMode(settings, parameter.holidayPreview) : null
     const automatic = mode === "auto"
+    report?.mark("data", { appearance: APPEARANCE, interval: settings.refreshIntervalMinutes ?? 30 })
     // 日历和车况同时开始。节假日表没有及时返回，就沿用内置日历和已保存的假期表。
     const calendar = !lockScreen && automatic && !privacy && !parameter.holidayPreview
       ? withinBudget(() => syncSchedules(new Date(), true), 350, false) : null
@@ -275,6 +280,13 @@ async function main() {
     const greeting = fixed ? fixedGreeting(fixed, now, schedules) : null
     SHOW_GREETING = greeting?.visible ?? !!HOLIDAY
     const intervalMinutes = settings.refreshIntervalMinutes ?? 30
+    const synced = Date.parse(snapshot.fetchedAt)
+    report?.mark("theme", {
+      theme: HOLIDAY,
+      data: snapshot.source === "unavailable" ? "missing" : snapshot.source !== "network" ? "demo"
+        : WIDGET_REFRESH_FAILED ? (timedOut ? "timeout" : "failed") : initial === snapshot ? "cache" : "updated",
+      ...(snapshot.source === "network" && Number.isFinite(synced) ? { synced } : {}),
+    })
     const boundary = automatic ? nextHolidayChange(now, schedules) : greeting?.change
     // 换装或祝福语变化时，向 WidgetKit 请求在当地午夜重排。车况仍遵守原刷新间隔。
     const present = (view: Parameters<typeof Widget.present>[0]) => {
@@ -293,9 +305,12 @@ async function main() {
         }
       }
       if (timedOut) next = Math.min(next, clock + 5 * 60_000)
+      report?.mark("submit")
       Widget.present(view, { reloadPolicy: { policy: "after", date: new Date(next) } })
+      report?.mark("done")
     }
     if (lockScreen) {
+      report?.mark("layout", { background: "lock" })
       present(<LockScreenWidget family={family} url={deepLink("overview")} snapshot={snapshot}
         privacy={privacy} holiday={SHOW_GREETING ? HOLIDAY : null}
         interval={intervalMinutes} failed={WIDGET_REFRESH_FAILED} loginRequired={isLoginRequired()} />)
@@ -306,7 +321,7 @@ async function main() {
       : resolveWallpaperKind(settings)
     const wallpaper = HOLIDAY
       ? themedWallpaper(HOLIDAY, family === "systemSmall")
-      : wallpaperKind === "photo" ? loadCustomWallpaper(family === "systemSmall" ? "small" : "wide") : null
+      : wallpaperKind === "photo" ? widgetWallpaperPath(family === "systemSmall" ? "small" : "wide") : null
     const dim = HOLIDAY ? 0 : Math.min(0.85, Math.max(0, settings.wallpaperDim ?? 0.35))
     const gradient = HOLIDAY && !wallpaper
       ? adaptive(
@@ -314,20 +329,26 @@ async function main() {
           wallpaperGradient(HOLIDAYS[HOLIDAY].base, HOLIDAYS[HOLIDAY].glow),
         )
       : wallpaperKind === "color" ? wallpaperGradient(settings.wallpaperColorTop, settings.wallpaperColorBottom) : null
-    // 小/中/大号都需要车辆图；优先用本地缓存（自定义图 > App Group 官方图），首次无缓存时再请求
-    const needsCar = family === "systemSmall" || family === "systemMedium" || family === "systemLarge" || family === "systemExtraLarge"
+    // 车图、车标只读 App 已经处理的小图。冷启动或缓存缺失时仍然可以显示车况。
     const large = family === "systemLarge" || family === "systemExtraLarge"
-    const cachedCar = needsCar ? loadCachedCarImage(snapshot) : null
-    // 不为不可用的车辆、演示车或已超时的会话重复发起补图请求。
-    const remaining = () => deadline - Date.now()
-    const [car, mapImage] = await Promise.all([
-      needsCar && !cachedCar && !timedOut && snapshot.source === "network"
-        ? withinBudget(() => fetchOfficialCarImage(snapshot, true), Math.min(3200, remaining()), null, retrySoon)
-        : cachedCar,
-      large && !privacy && snapshot.location
-        ? withinBudget(() => loadAdaptiveWidgetMap(snapshot, APPEARANCE), remaining(), null, retrySoon)
-        : null,
-    ])
+    const needsMap = large && !privacy && !!snapshot.location
+    report?.mark(needsMap ? "map" : "images", {
+      background: systemDrawnBackground ? "system" : HOLIDAY ? (wallpaper ? "holiday" : "fallback")
+        : wallpaperKind === "photo" && !wallpaper ? "fallback" : wallpaperKind,
+    })
+    let mapTimeout = false
+    const mapImage = needsMap
+      ? await withinBudget(() => loadAdaptiveWidgetMap(snapshot, APPEARANCE), deadline - Date.now(), null,
+          () => { mapTimeout = true; retrySoon() })
+      : null
+    if (large) report?.mark("images", {
+      map: privacy ? "hidden" : !snapshot.location ? "none" : mapTimeout ? "timeout" : mapImage?.kind ?? "missing",
+    })
+    const available = snapshot.source !== "unavailable"
+    const car = available ? loadWidgetCar(snapshot.vin) : null
+    // 显式传 null 让 BrandLogo 使用原生图形，避免回读 App 高清成品。
+    const logo = available ? loadWidgetLogo(snapshot.vin) : null
+    report?.mark("layout", { car: !!car, logo: !!logo })
 
     // 中/大号共用同一块信息区高度：按组件宽度推算中号的可用高度（约 0.4675 × 宽 - 上下内边距）
     const displaySize = Widget.displaySize
@@ -350,10 +371,10 @@ async function main() {
     let content
     switch (family) {
       case "systemSmall":
-        content = <SmallWidget style={style} snapshot={snapshot} car={car} />
+        content = <SmallWidget style={style} snapshot={snapshot} car={car} logo={logo} />
         break
       case "systemMedium":
-        content = <MediumWidget style={style} snapshot={snapshot} car={car} privacy={privacy} infoHeight={infoHeight} />
+        content = <MediumWidget style={style} snapshot={snapshot} car={car} logo={logo} privacy={privacy} infoHeight={infoHeight} />
         break
       case "systemLarge":
       case "systemExtraLarge":
@@ -361,7 +382,7 @@ async function main() {
           <LargeWidget
             style={style}
             snapshot={snapshot}
-            car={car}
+            car={car} logo={logo}
             mapImage={mapImage}
             privacy={privacy}
             infoHeight={infoHeight}
@@ -371,7 +392,7 @@ async function main() {
         )
         break
       default:
-        content = <SmallWidget style={style} snapshot={snapshot} car={car} />
+        content = <SmallWidget style={style} snapshot={snapshot} car={car} logo={logo} />
     }
 
     // 自定义壁纸：小/中号铺满整个组件；大号只铺上半部分（在 LargeWidget 内部处理，与中号可视区域一致）
@@ -384,7 +405,7 @@ async function main() {
             const height = proxy.size.height
             return (
               <ZStack frame={{ width, height }} clipped>
-                <Image image={wallpaper} widgetAccentedRenderingMode={HOLIDAY ? "fullColor" : undefined} resizable scaleToFill frame={{ width, height }} clipped />
+                <Image filePath={wallpaper} widgetAccentedRenderingMode={HOLIDAY ? "fullColor" : undefined} resizable scaleToFill frame={{ width, height }} clipped />
                 <Rectangle fill={`rgba(0,0,0,${dim})` as any} frame={{ width, height }} />
                 {baseContent}
               </ZStack>
@@ -397,6 +418,7 @@ async function main() {
     present(content)
   } catch {
     // 组件渲染失败兑底：展示最小占位，避免组件直接空白/无法添加
+    report?.fail(false)
     console.warn("widget render failed")
     try {
       const family = Widget.family
@@ -416,6 +438,7 @@ async function main() {
         </VStack>,
         { reloadPolicy: { policy: "after", date: new Date(Date.now() + 5 * 60 * 1000) } },
       )
+      report?.fail(true)
     } catch {}
   } finally {
     Script.exit()

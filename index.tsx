@@ -1,6 +1,7 @@
 // BMW MINI Linker
 // 作者: @厦门硬骨头
 // 仅限个人学习使用，请勿用于商业用途。
+import { prepareWidgetImages } from "./widget-images"
 import {
   Button,
   Gauge,
@@ -29,6 +30,7 @@ import {
   useObservable,
   useState,
 } from "scripting"
+import { WidgetFeedbackPage } from "./widget-feedback-page"
 import { ConnectionPage } from "./connection-page"
 import { CustomizePage } from "./customize-page"
 import { onCarImageChanged } from "./appearance-events"
@@ -462,6 +464,7 @@ function StatusDetailsPage({ showClose = false }: { showClose?: boolean }) {
     setRefreshing(true)
     try {
       const next = await refreshConnectedSnapshot()
+      prepareWidgetImages(next.vin)
       setSnapshot(next)
       setRefreshFailure(null)
       Widget.reloadAll()
@@ -775,6 +778,8 @@ function SettingsPage() {
   const customizeDestination = useMemo(() => <CustomizePage />, [])
   const connectionDestination = useMemo(() => <ConnectionPage />, [])
 
+  const feedbackDestination = useMemo(() => <WidgetFeedbackPage />, [])
+
   // 点击「关于 → 版本」弹出更新日志
   const [showChangelog, setShowChangelog] = useState(false)
   return (
@@ -826,6 +831,16 @@ function SettingsPage() {
           <Text tag="60">60 分钟</Text>
           <Text tag="120">2 小时</Text>
         </Picker>
+      </Section>
+      <Section>
+        <NavigationLink destination={feedbackDestination}>
+          <HStack>
+            <Image systemName="exclamationmark.bubble" foregroundStyle={ACCENT} />
+            <Text>小组件问题反馈</Text>
+            <Spacer />
+            <Text font="caption" foregroundStyle="secondaryLabel">白屏 / 显示异常</Text>
+          </HStack>
+        </NavigationLink>
       </Section>
       <Section
         header={<Text font="headline">油耗显示</Text>}
@@ -987,6 +1002,7 @@ function DashboardPage() {
     setRefreshing(true)
     try {
       const next = await refreshConnectedSnapshot()
+      prepareWidgetImages(next.vin)
       setSnapshot(next)
       setRefreshResult("success")
       setRefreshFailure(null)
@@ -1230,7 +1246,11 @@ function RootView() {
 
 async function main() {
   try {
-    loadSnapshot()
+    // 旧版用户首次打开时补好小图再通知组件。日常启动只核对文件信息。
+    const snapshot = loadSnapshot()
+    if (snapshot.source !== "unavailable" && prepareWidgetImages(snapshot.vin)) {
+      try { Widget.reloadAll() } catch {}
+    }
     await Navigation.present({ element: <RootView />, modalPresentationStyle: "overFullScreen" })
   } catch (error: any) {
     const message = error?.message ? String(error.message) : String(error)

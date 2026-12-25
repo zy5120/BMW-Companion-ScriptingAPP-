@@ -7,7 +7,7 @@ import type { WallpaperVariant } from "./assets"
 import { CROP_RATIO, placement, type Crop, type CropTarget } from "./crop-geometry"
 import { wallpaperGradient } from "./wallpaper"
 import { holidayWallpaper } from "./holiday-art"
-import { letteringPNG } from "./holiday-lettering"
+import { letteringPath } from "./holiday-lettering"
 import type { HolidayId } from "./holiday-calendar"
 import { WidgetForeground } from "./widget-dashboard"
 
@@ -55,9 +55,9 @@ function previewTheme(id: HolidayId | null, variant: WallpaperVariant, light: bo
   if (!id) return
   const photo = holidayWallpaper(id, variant === "small", light)
   if (!photo) return
-  let letters: UIImage | null = null
+  let letters: string | null = null
   if (variant === "wide" && showGreeting) {
-    try { letters = letteringPNG(id, light) } catch {}
+    try { letters = letteringPath(id, light) } catch {}
   }
   return {
     photo, holiday: id, showGreeting,

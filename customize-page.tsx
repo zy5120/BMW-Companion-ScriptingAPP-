@@ -1,5 +1,6 @@
 // 自定义外观：车辆名称、车辆图片、组件背景（图片 / 系统颜色渐变）
 // 从「设置」进入，和「连接与会话管理」同级。
+import { prepareWidgetImages } from "./widget-images"
 import {
   Button,
   ColorPicker,
@@ -281,6 +282,7 @@ export function CustomizePage() {
     if (value === "official") {
       try {
         saveCarPreference(vin, "")
+        prepareWidgetImages(vin)
         setCarUrl("")
         setCarMessage("已切回官方车图。")
         refreshAsset("car", vin)
