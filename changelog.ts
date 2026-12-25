@@ -12,10 +12,8 @@ export interface VersionNote {
 export const CHANGELOG: VersionNote[] = [
   {
     version: "0.6.24",
-    title: "优化登录提示",
-    notes: [
-      "简化登录验证的说明文字。",
-    ],
+    title: "优化软件体验",
+    notes: [],
   },
   {
     version: "0.6.23",
