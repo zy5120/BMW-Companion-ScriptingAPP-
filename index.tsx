@@ -31,7 +31,6 @@ import {
 } from "scripting"
 import { ConnectionPage } from "./connection-page"
 import { CustomizePage } from "./customize-page"
-import { WidgetPreviewPage } from "./widget-preview-page"
 import { syncSchedules } from "./holiday-sync"
 import { holidayMode } from "./holiday-themes"
 import { checkOfficialCarImage, loadCachedCarImage } from "./bmw-client"
@@ -746,7 +745,6 @@ function LocationPage({ showClose = false }: { showClose?: boolean }) {
 function SettingsPage() {
   const settings0 = loadSettings()
   const [connectionLabel, setConnectionLabel] = useState(() => connectionStatusLabel())
-  const holidayPreview = useMemo(() => <WidgetPreviewPage holiday />, [])
   // 组件刷新间隔（分钟）：快照超过该时长未更新时，组件渲染时自动拉新
   const [refreshMinutes, setRefreshMinutes] = useState(settings0.refreshIntervalMinutes ?? 30)
   const persistRefreshMinutes = (value: number) => {
@@ -797,12 +795,6 @@ function SettingsPage() {
             <Text>自定义外观</Text>
             <Spacer />
             <Text font="caption" foregroundStyle="secondaryLabel">主题 / 配色 / 车辆</Text>
-          </HStack>
-        </NavigationLink>
-        <NavigationLink destination={holidayPreview}>
-          <HStack>
-            <Image systemName="sparkles" foregroundStyle={ACCENT} />
-            <Text>节日主题预览</Text>
           </HStack>
         </NavigationLink>
       </Section>
